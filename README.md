@@ -140,10 +140,11 @@ The state directory is never treated as source: `scan` excludes it and `apply` r
 
 ### Vue
 
-- Static and bound user-facing attributes (case-insensitive; `aria-*` included)
+- Static and bound user-facing attributes (case-insensitive), including `alt`, `content`, `label`, `placeholder`, `title`, `tooltip`, and `aria-description`, `aria-label`, `aria-placeholder`, `aria-valuetext`. ID-reference attributes such as `aria-describedby` and `aria-labelledby` are intentionally not translated.
 - `v-text` literal expressions and string literals in `{{ }}` interpolations
 - Template text nodes
 - String and interpolated template literals in `<script setup>`
+- Literals that are arguments of a call inside `{{ }}` (for example `t('…')`) are intentionally not extracted: the only available template transform replaces the literal with `$t(...)`, which would corrupt the existing call. Handle those manually.
 - Pug/Jade and external-block templates are rejected with an error diagnostic, not silently misparsed
 
 ### React

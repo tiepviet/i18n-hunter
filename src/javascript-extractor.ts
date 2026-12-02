@@ -4,11 +4,14 @@ import * as t from '@babel/types'
 import { generate, traverse } from './babel-compat.js'
 import {
   categoryForContext,
+  isTechnicalCalleeName,
   isTechnicalValue,
+  isTranslationCalleeName,
   isVisibleText,
   normalizeAttributeName,
   notificationCallees,
-  technicalCallees,
+  translationBindingKeys,
+  translationHookNames,
   translationModules,
   userFacingAttributes,
   userFacingVariableNames,
@@ -70,7 +73,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
   const candidates: ExtractedCandidate[] = []
   const componentMap = new Map<t.Node, ComponentContext>()
   collectReactComponents(ast, startOffset, componentMap, extractionOptions.content)
-  const hasKnownTranslationBinding = detectTranslationBinding(ast.program)
+  const translationBindings = detectTranslationBindings(ast)
   const vueComponent = createVueComponentContext(
     extractionOptions,
     startOffset,
@@ -90,7 +93,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         startOffset,
         componentMap,
         vueComponent,
-        hasKnownTranslationBinding,
+        translationBindings,
       )
       if (candidate) candidates.push(candidate)
     },
@@ -102,7 +105,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         startOffset,
         componentMap,
         vueComponent,
-        hasKnownTranslationBinding,
+        translationBindings,
       )
       if (candidate) candidates.push(candidate)
     },
@@ -143,7 +146,7 @@ function createStringLiteralCandidate(
   startOffset: number,
   componentMap: Map<t.Node, ComponentContext>,
   vueComponent: ComponentContext | undefined,
-  hasKnownTranslationBinding: boolean,
+  translationBindings: Set<string>,
 ): ExtractedCandidate | undefined {
   const node = path.node
   if (typeof node.start !== 'number' || typeof node.end !== 'number') return undefined
@@ -157,7 +160,7 @@ function createStringLiteralCandidate(
     if (!t.isJSXIdentifier(jsxAttribute.node.name)) return undefined
     const rawName = jsxAttribute.node.name.name
     const attributeName = normalizeAttributeName(rawName)
-    if (!userFacingAttributes.has(attributeName)) return undefined
+    if (!userFacingAttributes.has(attributeName) || isTechnicalValue(node.value)) return undefined
     return createCandidate({
       node,
       value: node.value,
@@ -173,8 +176,7 @@ function createStringLiteralCandidate(
 
   const ancestorCalls = collectAncestorCalls(path)
   const nearestCall = ancestorCalls[0]
-  if (ancestorCalls.some((call) => isTranslationCall(call, hasKnownTranslationBinding)))
-    return undefined
+  if (ancestorCalls.some((call) => isTranslationCall(call, translationBindings))) return undefined
 
   const notification = findNearestNotification(ancestorCalls)
   const variable = userFacingVariableFromPath(path)
@@ -218,7 +220,7 @@ function createTemplateLiteralCandidate(
   startOffset: number,
   componentMap: Map<t.Node, ComponentContext>,
   vueComponent: ComponentContext | undefined,
-  hasKnownTranslationBinding: boolean,
+  translationBindings: Set<string>,
 ): ExtractedCandidate | undefined {
   const node = path.node
   if (typeof node.start !== 'number' || typeof node.end !== 'number') return undefined
@@ -234,8 +236,7 @@ function createTemplateLiteralCandidate(
   if (!isVisibleText(value) || isTechnicalValue(value)) return undefined
 
   const ancestorCalls = collectAncestorCalls(path)
-  if (ancestorCalls.some((call) => isTranslationCall(call, hasKnownTranslationBinding)))
-    return undefined
+  if (ancestorCalls.some((call) => isTranslationCall(call, translationBindings))) return undefined
   if (ancestorCalls.some((call) => isTechnicalCallee(call.node.callee))) return undefined
   const notification = findNearestNotification(ancestorCalls)
   const variable = userFacingVariableFromPath(path)
@@ -276,7 +277,7 @@ function createJsxTextCandidate(
   // keeps the encoded source. Trim/range must use the raw slice so
   // `content.slice(range.start, range.end) === raw`; only `value` is decoded.
   const value = node.value.trim()
-  if (!isVisibleText(value)) return undefined
+  if (!isVisibleText(value) || isTechnicalValue(value)) return undefined
 
   const trimmed = trimRange(options.content.slice(node.start, node.end))
   if (!trimmed) return undefined
@@ -564,33 +565,72 @@ function findComponent(
   return fallback
 }
 
-function detectTranslationBinding(program: t.Program): boolean {
-  for (const statement of program.body) {
-    if (!t.isImportDeclaration(statement) || !t.isStringLiteral(statement.source)) continue
-    if (translationModules.has(statement.source.value)) return true
+function detectTranslationBindings(ast: t.File): Set<string> {
+  const names = new Set<string>()
+  for (const statement of ast.program.body) {
+    if (
+      t.isImportDeclaration(statement) &&
+      t.isStringLiteral(statement.source) &&
+      translationModules.has(statement.source.value)
+    ) {
+      for (const binding of translationBindingKeys) names.add(binding)
+    }
   }
-  return false
+
+  // `const { t: tr } = useTranslation()` / `const tr = useI18n().t` are real
+  // translation bindings even without an import from a known module.
+  traverse(ast, {
+    VariableDeclarator(path) {
+      const init = path.node.init
+      if (!init) return
+      // `useI18n()` directly, or `useI18n().t` through a member expression.
+      const call = t.isCallExpression(init)
+        ? init
+        : t.isMemberExpression(init) && !init.computed && t.isCallExpression(init.object)
+          ? init.object
+          : undefined
+      if (!call) return
+      const callee = calleeName(call.callee)
+      if (
+        !translationHookNames.has(callee) &&
+        !callee.endsWith('.useTranslation') &&
+        !callee.endsWith('.useI18n')
+      )
+        return
+      const id = path.node.id
+      if (t.isObjectPattern(id)) {
+        for (const property of id.properties) {
+          if (
+            t.isObjectProperty(property) &&
+            t.isIdentifier(property.key) &&
+            translationBindingKeys.has(property.key.name) &&
+            t.isIdentifier(property.value)
+          ) {
+            names.add(property.value.name)
+          }
+        }
+      } else if (
+        t.isIdentifier(id) &&
+        call !== init &&
+        t.isMemberExpression(init) &&
+        !init.computed &&
+        t.isIdentifier(init.property, { name: 't' })
+      ) {
+        names.add(id.name)
+      }
+    },
+  })
+
+  return names
 }
 
-function isTranslationCall(
-  path: NodePath<t.CallExpression>,
-  hasKnownTranslationBinding: boolean,
-): boolean {
+function isTranslationCall(path: NodePath<t.CallExpression>, bindings: Set<string>): boolean {
   const callee = calleeName(path.node.callee)
-  if (
-    callee === '$t' ||
-    callee === 'i18n.t' ||
-    callee === 'formatMessage' ||
-    callee === 'intl.formatMessage' ||
-    callee === 'i18nT'
-  )
-    return true
-  // Bare `t/tc/te/translate` without an i18n import is likely a utility
-  // function, not a translation call. Only exclude when binding is proven.
-  if (!hasKnownTranslationBinding) return false
-  if (callee === 't' || callee === 'tc' || callee === 'te' || callee === 'translate') return true
-  if (callee.endsWith('.t') || callee.endsWith('.translate')) return true
-  return /(^|\.)t$/u.test(callee)
+  if (bindings.has(callee)) return true
+  // Bare `t/tc/te/translate` without a proven binding is likely a utility
+  // function, so keep the conservative rule; member forms are unambiguous.
+  if (!isTranslationCalleeName(callee)) return false
+  return callee.includes('.') || callee.startsWith('$')
 }
 
 function getNotificationType(
@@ -600,26 +640,15 @@ function getNotificationType(
   // Bare `toast('msg')` / `notify('msg')` / `alert('msg')` are user-facing.
   if (notificationCallees.has(name)) return 'info'
   const parts = name.split('.')
-  if (parts.length >= 2) {
-    const head = parts[0]!
-    const tail = parts.at(-1)!.toLowerCase()
-    // `window.alert('x')` / `foo.message('x')`: trailing notification verb still
-    // marks the call as user-facing even when the receiver is not a notifier.
-    if (notificationCallees.has(head)) {
-      if (tail === 'success') return 'success'
-      if (tail === 'error') return 'error'
-      if (tail === 'info') return 'info'
-      if (tail === 'warn' || tail === 'warning') return 'warning'
-      // `toast.info('x')`-style unknown methods are still notifications.
-      return 'info'
-    }
-    if (tail === 'alert' || tail === 'notify' || tail === 'notification' || tail === 'toast') {
-      return 'info'
-    }
-    // `message.success('x')` (e.g. Ant Design) where `message` is the receiver.
-    if (head.toLowerCase() === 'message' || tail === 'message') return 'info'
-  }
-  return null
+  // Check every dotted segment: `foo.message.error('x')` and
+  // `foo.toast.success('x')` are notifications too, not just head/tail forms.
+  if (!parts.some((part) => notificationCallees.has(part.toLowerCase()))) return null
+  const tail = parts.at(-1)!.toLowerCase()
+  if (tail === 'success') return 'success'
+  if (tail === 'error') return 'error'
+  if (tail === 'info') return 'info'
+  if (tail === 'warn' || tail === 'warning') return 'warning'
+  return 'info'
 }
 
 function collectAncestorCalls(path: NodePath): Array<NodePath<t.CallExpression>> {
@@ -643,15 +672,7 @@ function findNearestNotification(
 }
 
 function isTechnicalCallee(callee: t.Expression | t.V8IntrinsicIdentifier): boolean {
-  const name = calleeName(callee)
-  if (technicalCallees.has(name)) return true
-  const first = name.split('.')[0]!
-  if (technicalCallees.has(first)) return true
-  // `window.location.href(...)` should match the `window.location` entry.
-  for (const entry of technicalCallees) {
-    if (name === entry || name.startsWith(`${entry}.`)) return true
-  }
-  return false
+  return isTechnicalCalleeName(calleeName(callee))
 }
 
 function userFacingVariableFromPath(path: NodePath<t.Node>): string | undefined {
@@ -702,8 +723,18 @@ function jsxTagName(element: t.JSXOpeningElement): string {
   return 'Unknown'
 }
 
-function calleeName(callee: t.Expression | t.V8IntrinsicIdentifier): string {
+export function calleeName(callee: t.Expression | t.V8IntrinsicIdentifier): string {
   if (t.isIdentifier(callee)) return callee.name
+  if (
+    (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) &&
+    callee.computed &&
+    t.isStringLiteral(callee.property)
+  ) {
+    const object = t.isIdentifier(callee.object)
+      ? callee.object.name
+      : calleeName(callee.object as t.Expression)
+    return `${object}.${callee.property.value}`
+  }
   if (t.isMemberExpression(callee) && !callee.computed) {
     const object = t.isIdentifier(callee.object)
       ? callee.object.name

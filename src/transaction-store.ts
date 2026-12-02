@@ -8,7 +8,6 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   rmSync,
   rmdirSync,
@@ -31,6 +30,9 @@ import { readJsonBounded } from './safe-json.js'
 import { hashText } from './source-range.js'
 
 const stateMarkerName = '.i18n-hunter-state.json'
+// A source-transform transaction is short-lived; 24h is far beyond any
+// plausible operation. A recycled PID must not wedge recovery forever.
+const MAX_LOCK_AGE_MS = 24 * 60 * 60 * 1000
 const transactionIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 
@@ -438,7 +440,7 @@ function sweepStaleStagingFiles(root: string, currentToken: string): void {
 function describeLockHolder(path: string): string {
   try {
     if (lstatSync(path).isSymbolicLink()) return 'symlink (refused)'
-    const record = JSON.parse(readFileSync(path, 'utf8')) as Partial<LockRecord>
+    const record = readJsonBounded(path, 4096) as Partial<LockRecord>
     const pid = typeof record.pid === 'number' ? record.pid : '?'
     const host = typeof record.hostname === 'string' ? record.hostname : '?'
     const started = typeof record.startedAt === 'string' ? record.startedAt : '?'
@@ -457,7 +459,7 @@ function releaseLock(paths: StatePaths, token: string): void {
         'Transaction lock is a symlink; results are not trustworthy',
       )
     }
-    record = JSON.parse(readFileSync(paths.lock, 'utf8')) as LockRecord
+    record = readJsonBounded(paths.lock, 4096) as LockRecord
   } catch (error) {
     if (error instanceof HunterError) throw error
     // The lock may already have been removed by an operator-recovery step.
@@ -480,7 +482,7 @@ function isStaleLock(path: string): boolean {
   let record: LockRecord
   try {
     if (lstatSync(path).isSymbolicLink()) return false
-    record = JSON.parse(readFileSync(path, 'utf8')) as LockRecord
+    record = readJsonBounded(path, 4096) as LockRecord
   } catch {
     // Corrupt locks are NOT treated as stale: deleting them would hide evidence
     // of tampering. Require manual recovery instead.
@@ -493,7 +495,10 @@ function isStaleLock(path: string): boolean {
   if (typeof record.hostname === 'string' && record.hostname !== hostname()) return false
   try {
     process.kill(record.pid, 0)
-    return false
+    // PID liveness alone is not sufficient: an OS may reuse the PID of the
+    // dead holder. The lock timestamp gives a conservative staleness bound.
+    const started = Date.parse(record.startedAt)
+    return Number.isFinite(started) && Date.now() - started > MAX_LOCK_AGE_MS
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ESRCH'
   }

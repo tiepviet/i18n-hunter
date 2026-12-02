@@ -21,13 +21,19 @@ export async function verifyReportStructure(
     )
   }
 
-  const candidates = new Map(
-    result.candidates.map((candidate) => [rangeKey(filePath, candidate), candidate]),
-  )
-  const reportedRanges = new Set<string>()
+  // Keep a list per range so a duplicated AST range cannot be collapsed by a
+  // Map and silently satisfy two findings (or hide an omitted one).
+  const candidates = new Map<string, ExtractedCandidate[]>()
+  for (const candidate of result.candidates) {
+    const key = rangeKey(filePath, candidate)
+    const list = candidates.get(key) ?? []
+    list.push(candidate)
+    candidates.set(key, list)
+  }
   for (const finding of findings) {
     const key = rangeKey(finding.filePath, finding)
-    const candidate = candidates.get(key)
+    const list = candidates.get(key)
+    const candidate = list?.shift()
     if (!candidate) {
       throw new HunterError(
         'E_REPORT_SCHEMA',
@@ -35,11 +41,10 @@ export async function verifyReportStructure(
         filePath,
       )
     }
-    reportedRanges.add(key)
     verifyCandidateMetadata(finding, candidate, content)
   }
-  for (const key of candidates.keys()) {
-    if (!reportedRanges.has(key)) {
+  for (const list of candidates.values()) {
+    if (list.length > 0) {
       throw new HunterError(
         'E_REPORT_SCHEMA',
         'Report omitted an AST-derived finding for this file',

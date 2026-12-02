@@ -139,10 +139,13 @@ export function planVueBindings(
   const usedNames = new Set([...allNames, ...reusable])
   for (const component of setupComponents.values()) {
     if (!component) continue
-    const binding = reusable.has('t') ? 't' : hasLocalTBinding ? uniqueName(usedNames) : 't'
+    // Prefer an existing translation binding, including aliases such as
+    // `const { t: tr } = useI18n()`, before creating a second hook call.
+    const existingBinding = [...reusable][0]
+    const binding = existingBinding ?? (hasLocalTBinding ? uniqueName(usedNames) : 't')
     bindings.set(component.id, binding)
     const insertion = firstCodeOffset(content, component.start)
-    const needsTranslationHook = !reusable.has('t') && !reusable.has(binding)
+    const needsTranslationHook = !reusable.has(binding)
     const importEdit =
       hasUseI18nImport || !needsTranslationHook ? '' : "import { useI18n } from 'vue-i18n'"
     const hookEdit = needsTranslationHook

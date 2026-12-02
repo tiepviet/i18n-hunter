@@ -18,7 +18,7 @@ Reports, manifests, source paths, and translation keys are untrusted input even 
 - State roots, `transactions`, transaction directories, manifests, latest pointers, backups, and lock files reject symlink components.
 - Bounded file reads (`bounded-read`/`safe-json`) open with `O_NOFOLLOW` where available and verify the opened file descriptor matches the pre-open `lstat` via `dev`/`ino`.
 - Manifests store only project-relative source paths and transaction-relative backups bound to those source paths.
-- Exclusive PID/token locks detect and recover locks left by dead processes on the same host.
+- Exclusive PID/token locks detect and recover locks left by dead processes on the same host; a same-host lock older than 24 hours is treated as stale even if the PID was recycled.
 - Locks are published atomically via a hard link so a lock file is never observed half-written; the record carries the owning hostname, PID, and token, which are surfaced on contention. Cross-host locks and corrupt locks are never treated as stale and require manual recovery, so shared filesystems cannot break mutual exclusion.
 - Backups are written with restrictive `0600` permissions and hash-verified before source mutation; automatic rollback verifies the backup hash before overwriting any source file.
 - Restored source files are mode-sanitized to the `0o644` subset: group/other-writable and executable bits are intentionally stripped (`0o755`/`0o777` restore as `0o644`; backups stay `0o600`). This trades away preserving `+x` for fail-closed restores — re-apply `chmod +x` manually if a source file must stay executable.
@@ -38,7 +38,7 @@ Reports, manifests, source paths, and translation keys are untrusted input even 
 
 - All reports and files are preflighted before state is created.
 - Backups are hash-verified before source mutation.
-- A prepared manifest is persisted before writes, so an interrupted commit never leaves an unlabelled transaction directory behind.
+- A prepared manifest is persisted before source writes; a crash in the earlier directory-creation window can leave manifest-less residue, which `clean` recognizes and removes.
 - Per-file writes are atomic.
 - A failed commit automatically restores already-written files, and refuses to restore any file whose current content matches neither its recorded before-hash nor its after-hash, so a concurrent third-party edit is never overwritten.
 - Rollback accepts idempotent retries, records `rolling_back` progress, and verifies every current source and backup hash again immediately before each restore.

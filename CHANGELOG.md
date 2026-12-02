@@ -24,6 +24,10 @@
 - Added independent binding injection for nested React component scopes.
 - Preserved CRLF line endings in injected code.
 - `clean` now removes a manifest-less transaction residue instead of wedging every state command.
+- Vue interpolations containing existing translation calls are no longer rewritten into nested `$t($t(...))` calls.
+- Technical values (URLs, paths, mailto links) are now excluded from JSX attributes, JSX text nodes, and Vue template text nodes; dotted translation keys are no longer misclassified as technical.
+- Aliased translation-hook bindings and nested notification receivers are recognized; computed technical callees are excluded.
+- Public Vue helpers now surface parse errors as bounded `HunterError`s.
 
 ### Operations
 
@@ -31,6 +35,13 @@
 - Added strict CLI parsing, command-specific help, and documented exit codes.
 - Added real filesystem, CLI subprocess, and packed-package smoke tests.
 - Added lint, formatting, type, coverage, package, and audit release gates.
+- Scan output now reports throughput and skipped-file counts; `npm run benchmark` provides 1k/10k/100k fixtures.
+- Bumped `zod` to 4.6.7 so the production audit release gate passes.
+- Same-host locks older than 24 hours are recoverable after PID reuse; lock files are read with bounded JSON reads.
+- SIGINT/SIGTERM now cooperatively cancel at safe checkpoints (scan files, preflight, each apply write, each rollback restore, clean) and exit 130 instead of finishing the operation.
+- Scan `--output` and `sync --output` reject symlinked paths; sync output must be a `.md` path.
+- Rollback now warns on stderr that restored files are mode-sanitized to `0o644`.
+- Upgraded development tooling (eslint, typescript-eslint, vitest, coverage) so the full-tree npm audit is clean.
 
 ### Breaking
 
@@ -43,3 +54,4 @@
 - Adjacent `.i18n-hunter.bak` files were replaced by managed transaction state.
 - Node.js 20.19 or newer is required.
 - Version 0.1 reports must be regenerated.
+- Public Vue helpers `parseVueComponent()` and `extractTemplateStrings()` now throw a bounded `HunterError` on parse failure instead of returning `null` or silently empty results.

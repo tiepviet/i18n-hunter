@@ -147,7 +147,8 @@ export function readJsonBounded(path: string, maxBytes = defaultMaxJsonBytes): u
       if (read === 0) break
       offset += read
     }
-    const text = buffer.toString('utf8')
+    // Short reads (concurrent truncate) must not leave NUL padding in the JSON.
+    const text = buffer.subarray(0, offset).toString('utf8')
     try {
       assertNoDuplicateJsonKeys(text)
       return JSON.parse(text)

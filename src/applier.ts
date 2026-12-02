@@ -1,9 +1,9 @@
 import { createTwoFilesPatch } from 'diff'
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, rmdirSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync } from 'node:fs'
 import { atomicWriteFile, sanitizeFileMode } from './atomic-write.js'
 import { resolveStateRelativePath } from './discovery.js'
-import { HunterError, safeMessage } from './errors.js'
+import { assertNotInterrupted, HunterError, safeMessage } from './errors.js'
 import { scanLimitCeilings } from './limits.js'
 import type { Manifest } from './manifest-schema.js'
 import { canonicalizeRoot, resolveContainedSourcePath } from './path-policy.js'
@@ -43,6 +43,8 @@ export interface ApplyOptions {
   dryRun?: boolean
   /** @internal Deterministic fault injection for integration tests. */
   testHooks?: ApplyTestHooks
+  /** Cooperative cancellation probe, checked before preflight and each write. */
+  interrupted?: () => boolean
 }
 
 export interface ApplyResult {
@@ -98,6 +100,7 @@ export async function applyReport(reportPath: string, options: ApplyOptions): Pr
   }> = []
 
   for (const [filePath, findings] of grouped) {
+    assertNotInterrupted(options.interrupted)
     // Case-insensitive on all platforms: `STATE` must not bypass the managed-state guard.
     if (
       stateRelativePath &&
@@ -182,13 +185,22 @@ export async function applyReport(reportPath: string, options: ApplyOptions): Pr
 
   ensureStateRoot(statePaths, baseRoot)
   return withStateLock(statePaths, () =>
-    commitTransaction(baseRoot, reportPath, report, preflight, statePaths, options.testHooks),
+    commitTransaction(
+      baseRoot,
+      reportPath,
+      report,
+      preflight,
+      statePaths,
+      options.testHooks,
+      options.interrupted,
+    ),
   )
 }
 
 export async function rollbackTransactions(options: {
   basePath: string
   stateDir: string
+  interrupted?: () => boolean
 }): Promise<RollbackResult> {
   const baseRoot = canonicalizeRoot(options.basePath)
   const statePaths = resolveStatePaths(baseRoot, options.stateDir)
@@ -254,6 +266,7 @@ export async function rollbackTransactions(options: {
       const transactionRoot = transactionDirectory(statePaths, manifest.transactionId)
       const limit = manifest.limits?.maxFileBytes ?? scanLimitCeilings.maxFileBytes
       for (const entry of manifest.entries) {
+        assertNotInterrupted(options.interrupted)
         const source = resolveContainedSourcePath(baseRoot, entry.filePath)
         const backup = resolveBackupPath(transactionRoot, entry.backupPath)
         const backupContent = readTextFileBounded(backup, limit)
@@ -303,6 +316,7 @@ export async function cleanTransactions(options: {
   basePath: string
   stateDir: string
   all?: boolean
+  interrupted?: () => boolean
 }): Promise<CleanResult> {
   const baseRoot = canonicalizeRoot(options.basePath)
   const statePaths = resolveStatePaths(baseRoot, options.stateDir)
@@ -320,6 +334,7 @@ export async function cleanTransactions(options: {
       throw new HunterError('E_CLEAN_FAILED', 'Active transaction must be rolled back before clean')
     }
     for (const transactionId of transactionIds) {
+      assertNotInterrupted(options.interrupted)
       let manifest: Manifest
       try {
         manifest = readManifest(statePaths, transactionId)
@@ -362,6 +377,14 @@ export async function cleanTransactions(options: {
       )
     }
     if (existsSync(statePaths.transactions)) {
+      const entries = readdirSync(statePaths.transactions, { withFileTypes: true })
+      const stray = entries.find((entry) => !transactionIds.includes(entry.name))
+      if (stray) {
+        throw new HunterError(
+          'E_CLEAN_FAILED',
+          `Unrecognized transaction entry blocks cleanup: ${statePaths.transactions}/${stray.name}. Remove it manually.`,
+        )
+      }
       try {
         rmdirSync(statePaths.transactions)
       } catch (error) {
@@ -388,6 +411,7 @@ function commitTransaction(
   }>,
   statePaths: StatePaths,
   testHooks?: ApplyTestHooks,
+  interrupted?: () => boolean,
 ): ApplyResult {
   const transactionId = randomUUID()
   const transactionRoot = transactionDirectory(statePaths, transactionId)
@@ -463,6 +487,7 @@ function commitTransaction(
     latestPromoted = true
 
     for (const [index, item] of preflight.entries()) {
+      assertNotInterrupted(interrupted)
       const source = resolveContainedSourcePath(baseRoot, item.filePath)
       if (hashText(readTextFileBounded(source.path, 10_000_000)) !== item.plan.originalHash) {
         throw new HunterError(

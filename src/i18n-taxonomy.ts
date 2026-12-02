@@ -73,6 +73,48 @@ export const translationModules = new Set([
   'ttag',
 ])
 
+/** Hooks whose destructured `t`-like bindings are known translation functions. */
+export const translationHookNames = new Set([
+  'useTranslation',
+  'useI18n',
+  'useTranslations',
+  'useIntl',
+  'useLocale',
+])
+
+/** Property names bound from a translation hook that represent translate functions. */
+export const translationBindingKeys = new Set(['t', 'tc', 'te', 'translate'])
+
+const globalTranslationCalls = new Set([
+  '$t',
+  'i18n.t',
+  'i18nT',
+  'formatMessage',
+  'intl.formatMessage',
+])
+
+/**
+ * Name-level translation-call test shared by the JS extractor and Vue template
+ * extractor. Bare `t`-like names are only excluded when a binding was proven;
+ * callers that cannot prove a binding (Vue templates) should treat them as
+ * translation calls to fail closed.
+ */
+export function isTranslationCalleeName(name: string): boolean {
+  return (
+    globalTranslationCalls.has(name) ||
+    translationBindingKeys.has(name) ||
+    /(^|\.)(?:t|tc|te|translate)$/u.test(name)
+  )
+}
+
+/** Name-level technical-call test shared by every extraction path. */
+export function isTechnicalCalleeName(name: string): boolean {
+  if (technicalCallees.has(name)) return true
+  const head = name.split('.')[0]!
+  if (technicalCallees.has(head)) return true
+  return [...technicalCallees].some((entry) => name === entry || name.startsWith(`${entry}.`))
+}
+
 const buttonTagNames = new Set([
   'a',
   'button',
@@ -164,9 +206,14 @@ export function isVisibleText(value: string): boolean {
  */
 export function isTechnicalValue(value: string): boolean {
   const trimmed = value.trim()
-  if (/^(?:https?:\/\/|data:|application\/|text\/|\/|\.{0,2}\/|[A-Za-z]:\\)/iu.test(trimmed)) {
+  if (
+    /^(?:https?:\/\/|data:|application\/|text\/|mailto:|\/|\.{0,2}\/|[A-Za-z]:\\)/iu.test(trimmed)
+  ) {
     return true
   }
-  if (!trimmed.includes('/') && !trimmed.includes('.')) return false
-  return /^[a-z0-9_.@~+-]+(?:[./\\_-][a-z0-9_.@~+-]+)+$/iu.test(trimmed)
+  const pathLike = /^[a-z0-9_.@~+-]+(?:[./\\_-][a-z0-9_.@~+-]+)+$/iu
+  if (pathLike.test(trimmed) && /[/\\]/u.test(trimmed)) return true
+  // A bare dotted value is technical only with a file-like extension. This
+  // keeps legitimate keys such as `already.translated` visible to the scanner.
+  return /\.(?:[a-z0-9]{1,8})$/iu.test(trimmed) && pathLike.test(trimmed)
 }

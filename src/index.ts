@@ -22,6 +22,7 @@ export { createScannerConfig, defaultScannerConfig } from './config.js'
 export { HunterError, errorMessage, safeMessage } from './errors.js'
 export type { HunterErrorCode } from './errors.js'
 export {
+  assertPathHasNoSymlinks,
   canonicalizeRoot,
   isJsxSourcePath,
   isPathInside,

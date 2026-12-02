@@ -53,12 +53,12 @@ Result:
 - Prettier check: PASS
 - ESLint: PASS
 - TypeScript: PASS
-- Vitest: 29 files, 197 tests PASS (re-baselined 2026-10-04)
-- Coverage: 80.39% statements, 71.01% branches, 87.25% functions, 83.82% lines (re-baselined 2026-10-04)
+- Vitest: 35 files, 232 tests PASS (re-baselined 2026-12-02)
+- Coverage: 82.64% statements, 73.94% branches, 90% functions, 85.72% lines (re-baselined 2026-12-02)
 - CLI subprocess smoke: PASS
 - Packed-package smoke: PASS
-- Production dependency audit: 0 vulnerabilities
-- Full dependency audit after the final override: 0 vulnerabilities
+- Production dependency audit (`npm audit --omit=dev --audit-level=high`): 0 vulnerabilities
+- Full-tree dependency audit (`npm audit`): 0 vulnerabilities (dev tooling upgraded to fixed versions)
 
 ### Installed package proof
 
@@ -84,30 +84,39 @@ examples/vue-app: PASS
 
 ## Test specification
 
-|   # | Guarantee                                                           | Evidence                                                        | Type                 | Result |
-| --: | ------------------------------------------------------------------- | --------------------------------------------------------------- | -------------------- | ------ |
-|   1 | Report paths, symlinks, and backups cannot escape roots             | `path-policy.test.ts`, `security.integration.test.ts`           | Unit/integration     | PASS   |
-|   2 | Reports and manifests are strict, bounded, internally consistent    | `report-schema.test.ts`, `security.integration.test.ts`         | Unit/security        | PASS   |
-|   3 | Default and explicit discovery exclude generated/test/backup files  | `discovery.integration.test.ts`                                 | Integration          | PASS   |
-|   4 | Vue and React findings use exact AST ranges                         | `vue-parser.test.ts`, `react-parser.test.ts`                    | Unit                 | PASS   |
-|   5 | Existing translations and technical values are not findings         | `react-parser.test.ts`                                          | Unit                 | PASS   |
-|   6 | Same-line and expression edits compile after transform              | `transform.integration.test.ts`                                 | Integration          | PASS   |
-|   7 | React/Vue injection is component-scoped and idempotent              | `inject.integration.test.ts`                                    | Integration          | PASS   |
-|   8 | Unsupported scopes are explicit, not guessed                        | `inject.integration.test.ts`, scanner tests                     | Integration          | PASS   |
-|   9 | Failed writes and interrupted commits recover every file            | `applier.test.ts`                                               | Fault injection      | PASS   |
-|  10 | Repeated transactions roll back to the original chain               | `applier.test.ts`                                               | Integration          | PASS   |
-|  11 | CLI flags, help, output, and exit codes are deterministic           | `cli-args.test.ts`, `cli-runner.test.ts`, `cli-smoke.mjs`       | Unit/E2E             | PASS   |
-|  12 | Markdown cannot inject raw HTML or stale duplicated findings        | `markdown-safety.test.ts`, `sync-report.test.ts`                | Security/integration | PASS   |
-|  13 | Packed package starts without optional Vue peers                    | `package-smoke.mjs`                                             | Release E2E          | PASS   |
-|  14 | Report structure is re-derived from the current AST                 | `applier.test.ts`                                               | Security/integration | PASS   |
-|  15 | State ownership, child symlinks, locks, and cleanup are fail-closed | `security.integration.test.ts`                                  | Security             | PASS   |
-|  16 | Redacted reports use opaque keys and omit value digests             | `scanner.test.ts`, `report-schema.test.ts`                      | Privacy              | PASS   |
-|  17 | Sibling/nested component edits keep their original offsets          | `inject.integration.test.ts`                                    | Correctness          | PASS   |
-|  18 | State directory is never scanned nor applied                        | `discovery.integration.test.ts`, `security.integration.test.ts` | Security             | PASS   |
-|  19 | Symlinks inside a scanned tree mark the scan incomplete             | `discovery.integration.test.ts`                                 | Security             | PASS   |
-|  20 | Manifest-less transaction residue is cleanable                      | `security.integration.test.ts`                                  | Reliability          | PASS   |
-|  21 | CRLF sources keep CRLF after injection                              | `transform.integration.test.ts`                                 | Correctness          | PASS   |
-|  22 | Technical/dynamic Vue bound attributes are not findings             | `vue-parser.test.ts`                                            | Correctness          | PASS   |
+|   # | Guarantee                                                             | Evidence                                                        | Type                 | Result |
+| --: | --------------------------------------------------------------------- | --------------------------------------------------------------- | -------------------- | ------ |
+|   1 | Report paths, symlinks, and backups cannot escape roots               | `path-policy.test.ts`, `security.integration.test.ts`           | Unit/integration     | PASS   |
+|   2 | Reports and manifests are strict, bounded, internally consistent      | `report-schema.test.ts`, `security.integration.test.ts`         | Unit/security        | PASS   |
+|   3 | Default and explicit discovery exclude generated/test/backup files    | `discovery.integration.test.ts`                                 | Integration          | PASS   |
+|   4 | Vue and React findings use exact AST ranges                           | `vue-parser.test.ts`, `react-parser.test.ts`                    | Unit                 | PASS   |
+|   5 | Existing translations and technical values are not findings           | `react-parser.test.ts`                                          | Unit                 | PASS   |
+|   6 | Same-line and expression edits compile after transform                | `transform.integration.test.ts`                                 | Integration          | PASS   |
+|   7 | React/Vue injection is component-scoped and idempotent                | `inject.integration.test.ts`                                    | Integration          | PASS   |
+|   8 | Unsupported scopes are explicit, not guessed                          | `inject.integration.test.ts`, scanner tests                     | Integration          | PASS   |
+|   9 | Failed writes and interrupted commits recover every file              | `applier.test.ts`                                               | Fault injection      | PASS   |
+|  10 | Repeated transactions roll back to the original chain                 | `applier.test.ts`                                               | Integration          | PASS   |
+|  11 | CLI flags, help, output, and exit codes are deterministic             | `cli-args.test.ts`, `cli-runner.test.ts`, `cli-smoke.mjs`       | Unit/E2E             | PASS   |
+|  12 | Markdown cannot inject raw HTML or stale duplicated findings          | `markdown-safety.test.ts`, `sync-report.test.ts`                | Security/integration | PASS   |
+|  13 | Packed package starts without optional Vue peers                      | `package-smoke.mjs`                                             | Release E2E          | PASS   |
+|  14 | Report structure is re-derived from the current AST                   | `applier.test.ts`                                               | Security/integration | PASS   |
+|  15 | State ownership, child symlinks, locks, and cleanup are fail-closed   | `security.integration.test.ts`                                  | Security             | PASS   |
+|  16 | Redacted reports use opaque keys and omit value digests               | `scanner.test.ts`, `report-schema.test.ts`                      | Privacy              | PASS   |
+|  17 | Sibling/nested component edits keep their original offsets            | `inject.integration.test.ts`                                    | Correctness          | PASS   |
+|  18 | State directory is never scanned nor applied                          | `discovery.integration.test.ts`, `security.integration.test.ts` | Security             | PASS   |
+|  19 | Symlinks inside a scanned tree mark the scan incomplete               | `discovery.integration.test.ts`                                 | Security             | PASS   |
+|  20 | Manifest-less transaction residue is cleanable                        | `security.integration.test.ts`                                  | Reliability          | PASS   |
+|  21 | CRLF sources keep CRLF after injection                                | `transform.integration.test.ts`                                 | Correctness          | PASS   |
+|  22 | Technical/dynamic Vue bound attributes are not findings               | `vue-parser.test.ts`                                            | Correctness          | PASS   |
+|  23 | Existing i18n calls are never re-translated in Vue interpolations     | `review-fixes.test.ts`                                          | Correctness          | PASS   |
+|  24 | Technical values are excluded in JSX/Vue text and JSX attributes      | `review-fixes.test.ts`                                          | Correctness          | PASS   |
+|  25 | Aliased hook bindings and nested notification callees are recognized  | `review-fixes.test.ts`                                          | Correctness          | PASS   |
+|  26 | Recycled-PID locks and stray state entries are recoverable/reported   | `review-fixes.test.ts`                                          | Reliability          | PASS   |
+|  27 | Scan throughput and skipped work are reported                         | `review-fixes.test.ts`, `scripts/benchmark.mjs`                 | Observability        | PASS   |
+|  28 | Vue injection reuses aliased hooks instead of adding a second hook    | `review-fixes.test.ts`                                          | Correctness          | PASS   |
+|  29 | Interruption maps to exit 130; output paths reject symlinks/wrong ext | `review-fixes.test.ts`                                          | Reliability/security | PASS   |
+
+`npm run benchmark` generates 1k/10k/100k synthetic file fixtures in a temporary directory and prints throughput and skipped-file counts. It is opt-in and not part of `npm run verify`. Measured on this machine: 1k = 470 ms / 2128 files/s; 10k = 1823 ms / 5486 files/s; 100k = 4015 ms with the 50k file cap and 10k finding cap producing 39,999 skipped files.
 
 ## Intentional boundaries
 

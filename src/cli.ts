@@ -25,6 +25,7 @@ void runCli(process.argv.slice(2), {
   cwd: () => process.cwd(),
   stdout: (value) => process.stdout.write(value),
   stderr: (value) => process.stderr.write(value),
+  interrupted: () => interrupted,
 })
   .then((exitCode) => {
     cleanupSignals()

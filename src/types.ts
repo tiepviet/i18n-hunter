@@ -150,4 +150,6 @@ export interface ScannerConfig {
   readableKeys?: boolean
   /** Managed state directory that must never be scanned as source. */
   stateDir?: string
+  /** Cooperative cancellation probe, checked between source files. */
+  interrupted?: () => boolean
 }

@@ -2,6 +2,7 @@ import { relative, resolve } from 'node:path'
 import { applyReport, cleanTransactions, rollbackTransactions } from './applier.js'
 import { parseCliArgs, type ParsedCliArgs } from './cli-args.js'
 import { HunterError, safeMessage } from './errors.js'
+import { assertPathHasNoSymlinks } from './path-policy.js'
 import { exportReport, generateSummary } from './report-formatter.js'
 import { scanForHardcodedStrings } from './scanner.js'
 import { syncReportMd } from './sync-report.js'
@@ -11,6 +12,8 @@ export interface CliIo {
   cwd(): string
   stdout(value: string): void
   stderr(value: string): void
+  /** Optional cooperative cancellation probe (wired to SIGINT/SIGTERM by the CLI). */
+  interrupted?(): boolean
 }
 
 const globalHelp = `i18n-hunter — AST-based Vue/React localization scanner
@@ -120,7 +123,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     }
   } catch (error) {
     io.stderr(formatCliError(error))
-    return 1
+    return error instanceof HunterError && error.code === 'E_INTERRUPTED' ? 130 : 1
   }
 }
 
@@ -128,6 +131,7 @@ async function runScan(args: Extract<ParsedCliArgs, { kind: 'scan' }>, io: CliIo
   const cwd = io.cwd()
   const basePath = resolve(cwd, args.base)
   const outputDir = resolve(cwd, args.output)
+  assertPathHasNoSymlinks(outputDir)
   // A custom `--output` directory is not covered by the default
   // `**/i18n-reports/**` exclusion: exclude it explicitly so future scans never
   // ingest prior reports.
@@ -136,6 +140,7 @@ async function runScan(args: Extract<ParsedCliArgs, { kind: 'scan' }>, io: CliIo
     outputRelative && !outputRelative.startsWith('..') && outputRelative !== ''
       ? [`${outputRelative}/**`]
       : []
+  const startedAt = Date.now()
   const report = await scanForHardcodedStrings(
     {
       ...(args.scanPaths ? { scanPaths: args.scanPaths } : {}),
@@ -144,9 +149,11 @@ async function runScan(args: Extract<ParsedCliArgs, { kind: 'scan' }>, io: CliIo
       ...(args.stateDir ? { stateDir: args.stateDir } : {}),
       ...(extraExcludes.length > 0 ? { excludePatterns: extraExcludes } : {}),
       limits: args.limits,
+      ...(io.interrupted ? { interrupted: io.interrupted } : {}),
     },
     basePath,
   )
+  const elapsedMs = Math.max(1, Date.now() - startedAt)
   const created = exportReport(report, {
     outputDir,
     filename: args.filename,
@@ -154,7 +161,11 @@ async function runScan(args: Extract<ParsedCliArgs, { kind: 'scan' }>, io: CliIo
     markdown: args.formats.includes('md'),
   })
 
-  io.stdout(`${generateSummary(report)}\n\nReports created:\n`)
+  const skipped = report.summary.filesDiscovered - report.summary.filesScanned
+  const throughput = (report.summary.filesScanned * 1000) / elapsedMs
+  io.stdout(
+    `${generateSummary(report)}\nThroughput: ${throughput.toFixed(1)} files/s in ${elapsedMs} ms; skipped ${skipped} file(s).\n\nReports created:\n`,
+  )
   for (const path of created) io.stdout(`  ${path}\n`)
   for (const diagnostic of report.diagnostics) {
     const location = diagnostic.filePath
@@ -182,6 +193,7 @@ async function runApply(
     basePath: resolve(cwd, args.base),
     stateDir: args.stateDir,
     dryRun: args.dryRun,
+    ...(io.interrupted ? { interrupted: io.interrupted } : {}),
   })
   io.stdout(`${args.dryRun ? 'Dry run: ' : 'Applied: '}${result.modifiedFiles.length} file(s)\n`)
   for (const diff of result.diffs) io.stdout(`${diff}\n`)
@@ -207,9 +219,13 @@ async function runRollback(
   const result = await rollbackTransactions({
     basePath: resolve(cwd, args.base),
     stateDir: args.stateDir,
+    ...(io.interrupted ? { interrupted: io.interrupted } : {}),
   })
   io.stdout(
     `Rolled back ${result.transactionIds.length} transaction(s), ${result.restoredFiles.length} file(s).\n`,
+  )
+  io.stderr(
+    '[i18n-hunter] Restored files are mode-sanitized to the 0o644 subset; re-apply chmod +x if a source file must stay executable.\n',
   )
   return 0
 }
@@ -222,6 +238,7 @@ async function runClean(
   const result = await cleanTransactions({
     basePath: resolve(cwd, args.base),
     stateDir: args.stateDir,
+    ...(io.interrupted ? { interrupted: io.interrupted } : {}),
   })
   io.stdout(`Removed ${result.removedTransactions} managed transaction(s).\n`)
   return 0

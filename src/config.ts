@@ -25,5 +25,6 @@ export function createScannerConfig(overrides: Partial<ScannerConfig> = {}): Sca
     includeValues: overrides.includeValues ?? defaultScannerConfig.includeValues,
     readableKeys: overrides.readableKeys ?? defaultScannerConfig.readableKeys,
     stateDir: overrides.stateDir,
+    interrupted: overrides.interrupted,
   }
 }

@@ -1,13 +1,15 @@
 import { parseExpression } from '@babel/parser'
 import {
   categoryForTag,
+  isTechnicalCalleeName,
   isTechnicalValue,
+  isTranslationCalleeName,
   isVisibleText,
   normalizeAttributeName,
   userFacingAttributes,
 } from './i18n-taxonomy.js'
-import { safeMessage } from './errors.js'
-import { parseJavaScriptSource } from './javascript-extractor.js'
+import { HunterError, safeMessage } from './errors.js'
+import { calleeName, parseJavaScriptSource } from './javascript-extractor.js'
 import { createSourceIndex, trimRange, type SourceIndex } from './source-range.js'
 import type {
   Diagnostic,
@@ -146,12 +148,16 @@ export async function parseVueSource(content: string, filePath: string): Promise
 export async function parseVueComponent(
   content: string,
   filePath: string,
-): Promise<ParsedVueComponent | null> {
+): Promise<ParsedVueComponent> {
   let compiler: VueCompiler
   try {
     compiler = await loadVueCompiler()
-  } catch {
-    return null
+  } catch (error) {
+    throw new HunterError(
+      'E_INVALID_INPUT',
+      `Vue compiler unavailable: ${safeMessage(error)}`,
+      filePath,
+    )
   }
 
   try {
@@ -183,8 +189,12 @@ export async function parseVueComponent(
       )
     }
     return result
-  } catch {
-    return null
+  } catch (error) {
+    throw new HunterError(
+      'E_PARSE_FAILED',
+      `Unable to parse Vue SFC: ${safeMessage(error)}`,
+      filePath,
+    )
   }
 }
 
@@ -195,13 +205,25 @@ export async function extractTemplateStrings(
 ): Promise<Array<{ value: string; line: number; column: number; context: string }>> {
   const compiler = await loadVueCompiler()
   const diagnostics: Diagnostic[] = []
-  return extractTemplateCandidates(
+  const candidates = extractTemplateCandidates(
     template,
     { content: template, loc: { start: { offset: 0 } } },
     filePath,
     compiler,
     diagnostics,
-  ).map((candidate) => ({
+  )
+  const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error')
+  if (errors.length > 0) {
+    throw new HunterError(
+      'E_PARSE_FAILED',
+      errors
+        .map((diagnostic) => diagnostic.message)
+        .join('; ')
+        .slice(0, 1000),
+      filePath,
+    )
+  }
+  return candidates.map((candidate) => ({
     value: candidate.value,
     line: startLine + candidate.lineNumber - 1,
     column: candidate.columnNumber,
@@ -353,7 +375,7 @@ function addTextCandidate(
   // `value` is the decoded text for translation keys/hashes.
   const trimmed = trimRange(raw)
   const value = (node.content ?? raw).trim()
-  if (!trimmed || !isVisibleText(value)) return
+  if (!trimmed || !isVisibleText(value) || isTechnicalValue(value)) return
   const range = {
     start: blockStart + node.loc.start.offset + trimmed.leading,
     end: blockStart + node.loc.start.offset + trimmed.leading + trimmed.value.length,
@@ -435,6 +457,8 @@ function addInterpolationCandidate(
 function collectStringLiterals(
   node: any,
   out: Array<{ value: string; start: number; end: number }>,
+  parent?: any,
+  enclosingCall?: any,
 ): boolean {
   if (!node || typeof node !== 'object') return false
   if (
@@ -442,6 +466,11 @@ function collectStringLiterals(
     typeof node.start === 'number' &&
     typeof node.end === 'number'
   ) {
+    // Never rewrite a literal that is already inside a translation or
+    // technical call. `{{ $t('hello') }}` must stay a single translation;
+    // replacing its literal would produce `$t($t(key))`. Walk up through
+    // conditionals etc. to the nearest enclosing call.
+    if (enclosingCall && isExcludedCall(enclosingCall)) return false
     out.push({ value: node.value, start: node.start, end: node.end })
     return false
   }
@@ -451,17 +480,27 @@ function collectStringLiterals(
     // info instead of emitting wrong ranges.
     return true
   }
+  const nextCall =
+    node.type === 'CallExpression' || node.type === 'OptionalCallExpression' ? node : enclosingCall
   let foundTemplate = false
   for (const value of Object.values(node)) {
     if (Array.isArray(value)) {
       for (const item of value) {
-        if (collectStringLiterals(item, out)) foundTemplate = true
+        if (collectStringLiterals(item, out, node, nextCall)) foundTemplate = true
       }
     } else if (value && typeof value === 'object' && 'type' in (value as object)) {
-      if (collectStringLiterals(value, out)) foundTemplate = true
+      if (collectStringLiterals(value, out, node, nextCall)) foundTemplate = true
     }
   }
   return foundTemplate
+}
+
+function isExcludedCall(node: any): boolean {
+  if (node?.type !== 'CallExpression' && node?.type !== 'OptionalCallExpression') return false
+  const name = calleeName(node.callee)
+  // Vue templates cannot prove which `t` binding is in scope, so treat bare
+  // translate-like names as translation calls (fail closed).
+  return isTranslationCalleeName(name) || isTechnicalCalleeName(name)
 }
 
 function addAttributeCandidate(

@@ -50,7 +50,9 @@ export function readTextFileBounded(path: string, maxBytes: number): string {
       if (read === 0) break
       offset += read
     }
-    return buffer.toString('utf8')
+    // A concurrent truncate can make the read loop stop early; never return
+    // the untouched NUL tail of the preallocated buffer.
+    return buffer.subarray(0, offset).toString('utf8')
   } finally {
     closeSync(descriptor)
   }

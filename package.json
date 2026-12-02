@@ -69,6 +69,7 @@
     "test:coverage": "vitest run --coverage",
     "test:cli": "npm run build && node scripts/cli-smoke.mjs",
     "test:package": "npm run build && node scripts/package-smoke.mjs",
+    "benchmark": "node scripts/benchmark.mjs",
     "lint": "eslint src scripts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -94,17 +95,17 @@
     "@types/babel__traverse": "7.28.0",
     "@types/node": "22.18.12",
     "@types/picomatch": "4.0.3",
-    "@vitest/coverage-v8": "4.1.11",
+    "@vitest/coverage-v8": "4.1.12",
     "@vue/compiler-dom": "3.5.43",
     "@vue/compiler-sfc": "3.5.43",
     "esbuild": "0.28.2",
-    "eslint": "10.11.0",
+    "eslint": "10.16.0",
     "globals": "17.12.0",
     "prettier": "3.9.9",
     "tsup": "8.5.1",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.70.1",
-    "vitest": "4.1.11"
+    "typescript-eslint": "8.74.0",
+    "vitest": "4.1.12"
   },
   "engines": {
     "node": ">=20.19.0"
@@ -123,6 +124,6 @@
     "diff": "9.0.0",
     "picomatch": "4.0.7",
     "tinyglobby": "0.2.17",
-    "zod": "4.6.5"
+    "zod": "4.6.7"
   }
 }

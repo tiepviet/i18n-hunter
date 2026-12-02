@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs'
-import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, parse, relative, resolve, sep } from 'node:path'
 import { HunterError } from './errors.js'
 
 export const sourceExtensions = [
@@ -193,6 +193,12 @@ export function resolveContainedSourcePathFromCanonicalRoot(
   }
 
   return resolved
+}
+
+/** Public symlink-component check for caller-supplied output paths. */
+export function assertPathHasNoSymlinks(path: string): void {
+  const absolute = resolve(path)
+  assertNoSymlinkComponents(parse(absolute).root, absolute, absolute)
 }
 
 function assertNoSymlinkComponents(root: string, candidate: string, relativePath: string): void {

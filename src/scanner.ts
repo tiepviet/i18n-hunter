@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readTextFileBounded } from './bounded-read.js'
 import { createScannerConfig } from './config.js'
-import { HunterError, safeMessage } from './errors.js'
+import { assertNotInterrupted, HunterError, safeMessage } from './errors.js'
 import { discoverSourceFiles } from './discovery.js'
 import { generateSmartKey, shortHash } from './key-generator.js'
 import { resolveScanLimits } from './limits.js'
@@ -49,6 +49,7 @@ export async function scanForHardcodedStrings(
   // `root` is canonicalized once here and reused for every file via the
   // canonical-root path-policy variant (avoids a per-file realpathSync).
   for (let index = 0; index < discovery.files.length; index += 1) {
+    assertNotInterrupted(config.interrupted)
     const filePath = discovery.files[index] as string
     let content: string
     try {

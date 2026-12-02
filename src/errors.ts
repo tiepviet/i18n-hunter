@@ -2,6 +2,7 @@ export type HunterErrorCode =
   | 'E_APPLY_FAILED'
   | 'E_CLEAN_FAILED'
   | 'E_FILE_LIMIT'
+  | 'E_INTERRUPTED'
   | 'E_INVALID_INPUT'
   | 'E_IO'
   | 'E_JSON_INVALID'
@@ -32,6 +33,11 @@ export class HunterError extends Error {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Cooperative cancellation checkpoint for long-running scan/apply loops. */
+export function assertNotInterrupted(interrupted?: () => boolean): void {
+  if (interrupted?.() === true) throw new HunterError('E_INTERRUPTED', 'Operation interrupted')
 }
 
 /**

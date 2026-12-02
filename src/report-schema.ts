@@ -200,17 +200,22 @@ export const ExtractionReportSchema = z
     }
 
     // Linear sweep per file instead of O(n²) pairwise checks on untrusted input.
+    // Report every overlap up to a bounded cap so diagnostics stay complete
+    // without letting a hostile report generate unbounded zod issues.
+    let overlapIssues = 0
     for (const [filePath, intervals] of intervalsByFile) {
       intervals.sort((a, b) => a.start - b.start || a.end - b.end)
       for (let i = 1; i < intervals.length; i += 1) {
         const prev = intervals[i - 1]!
         const cur = intervals[i]!
         if (cur.start < prev.end && prev.start < cur.end && cur.key !== prev.key) {
-          context.addIssue({
-            code: 'custom',
-            message: `Overlapping source ranges in ${filePath}: ${prev.key} overlaps ${cur.key}`,
-          })
-          break
+          if (overlapIssues < 100) {
+            context.addIssue({
+              code: 'custom',
+              message: `Overlapping source ranges in ${filePath}: ${prev.key} overlaps ${cur.key}`,
+            })
+            overlapIssues += 1
+          }
         }
       }
     }
