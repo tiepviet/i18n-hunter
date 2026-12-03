@@ -45,6 +45,8 @@ export interface ApplyOptions {
   testHooks?: ApplyTestHooks
   /** Cooperative cancellation probe, checked before preflight and each write. */
   interrupted?: () => boolean
+  /** Apply transformable findings and skip unsupported ones instead of refusing the batch. */
+  allowPartial?: boolean
 }
 
 export interface ApplyResult {
@@ -67,17 +69,54 @@ export interface CleanResult {
 
 export async function applyReport(reportPath: string, options: ApplyOptions): Promise<ApplyResult> {
   const report = parseReport(reportPath)
+  const unsupportedDiagnostics = report.diagnostics.filter(
+    (diagnostic) =>
+      diagnostic.severity === 'error' && diagnostic.code === 'E_UNSUPPORTED_TRANSFORM',
+  )
+  const blockingDiagnostics = report.diagnostics.filter(
+    (diagnostic) =>
+      diagnostic.severity === 'error' && diagnostic.code !== 'E_UNSUPPORTED_TRANSFORM',
+  )
   if (
-    !report.complete ||
-    report.diagnostics.some((diagnostic) => diagnostic.severity === 'error')
+    !options.allowPartial &&
+    (!report.complete || blockingDiagnostics.length > 0 || unsupportedDiagnostics.length > 0)
   ) {
     throw new HunterError('E_SCAN_INCOMPLETE', 'Cannot apply an incomplete scan report')
   }
+  if (options.allowPartial && blockingDiagnostics.length > 0) {
+    throw new HunterError(
+      'E_SCAN_INCOMPLETE',
+      `Cannot apply partially: ${blockingDiagnostics.length} non-transformable error diagnostic(s)`,
+    )
+  }
+
+  // Partial mode turns findings named by unsupported diagnostics into local
+  // skips. The report on disk is never mutated and still verifies structurally.
+  const unsupportedExact = new Set(
+    unsupportedDiagnostics
+      .filter((diagnostic) => diagnostic.columnNumber !== undefined)
+      .map(
+        (diagnostic) =>
+          `${diagnostic.filePath}:${diagnostic.lineNumber}:${diagnostic.columnNumber}`,
+      ),
+  )
+  const unsupportedByLine = new Set(
+    unsupportedDiagnostics.map((diagnostic) => `${diagnostic.filePath}:${diagnostic.lineNumber}`),
+  )
+  const findings = options.allowPartial
+    ? report.findings.map((finding) => {
+        const exact = `${finding.filePath}:${finding.lineNumber}:${finding.columnNumber}`
+        const line = `${finding.filePath}:${finding.lineNumber}`
+        return unsupportedExact.has(exact) || unsupportedByLine.has(line)
+          ? { ...finding, skip: true }
+          : finding
+      })
+    : report.findings
 
   const baseRoot = canonicalizeRoot(options.basePath)
   const statePaths = resolveStatePaths(baseRoot, options.stateDir)
   const stateRelativePath = resolveStateRelativePath(baseRoot, options.stateDir)
-  const grouped = groupFindings(report.findings)
+  const grouped = groupFindings(findings)
   // Never trust report-declared limits for resource exhaustion: cap by local ceilings.
   const effectiveLimits = {
     maxFileBytes: Math.min(report.scan.limits.maxFileBytes, scanLimitCeilings.maxFileBytes),
@@ -85,10 +124,7 @@ export async function applyReport(reportPath: string, options: ApplyOptions): Pr
     maxFiles: Math.min(report.scan.limits.maxFiles, scanLimitCeilings.maxFiles),
     maxFindings: Math.min(report.scan.limits.maxFindings, scanLimitCeilings.maxFindings),
   }
-  if (
-    grouped.size > effectiveLimits.maxFiles ||
-    report.findings.length > effectiveLimits.maxFindings
-  ) {
+  if (grouped.size > effectiveLimits.maxFiles || findings.length > effectiveLimits.maxFindings) {
     throw new HunterError('E_FILE_LIMIT', 'Report exceeds its declared scan limits')
   }
   let totalBytes = 0
@@ -119,7 +155,9 @@ export async function applyReport(reportPath: string, options: ApplyOptions): Pr
     if (totalBytes > effectiveLimits.maxTotalBytes) {
       throw new HunterError('E_FILE_LIMIT', 'Report source bytes exceed maxTotalBytes')
     }
-    const plan = await createFileTransformPlan(content, filePath, findings)
+    const plan = await createFileTransformPlan(content, filePath, findings, {
+      allowPartial: options.allowPartial,
+    })
     if (!plan.changed) continue
     let mode: number
     try {
@@ -174,12 +212,15 @@ export async function applyReport(reportPath: string, options: ApplyOptions): Pr
           ),
         )
 
+  const planDiagnostics = preflight.flatMap((item) => item.plan.diagnostics)
   if (options.dryRun) {
     return {
       modifiedFiles: preflight.map((item) => item.filePath),
-      skipped: [],
+      skipped: [...grouped.keys()].filter(
+        (path) => !preflight.some((item) => item.filePath === path),
+      ),
       diffs,
-      diagnostics: [],
+      diagnostics: planDiagnostics,
     }
   }
 
@@ -193,6 +234,7 @@ export async function applyReport(reportPath: string, options: ApplyOptions): Pr
       statePaths,
       options.testHooks,
       options.interrupted,
+      [...grouped.keys()].filter((path) => !preflight.some((item) => item.filePath === path)),
     ),
   )
 }
@@ -412,6 +454,7 @@ function commitTransaction(
   statePaths: StatePaths,
   testHooks?: ApplyTestHooks,
   interrupted?: () => boolean,
+  skippedFiles: string[] = [],
 ): ApplyResult {
   const transactionId = randomUUID()
   const transactionRoot = transactionDirectory(statePaths, transactionId)
@@ -524,9 +567,9 @@ function commitTransaction(
     writeLatest(statePaths, transactionId)
     return {
       modifiedFiles: preflight.map((item) => item.filePath),
-      skipped: [],
+      skipped: skippedFiles,
       diffs: [],
-      diagnostics: [],
+      diagnostics: preflight.flatMap((item) => item.plan.diagnostics),
       manifestPath: manifestPath(statePaths, transactionId),
       transactionId,
     }

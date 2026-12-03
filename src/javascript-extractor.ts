@@ -6,6 +6,8 @@ import {
   categoryForContext,
   isTechnicalCalleeName,
   isTechnicalValue,
+  isUserFacingAttribute,
+  isUserFacingVariable,
   isTranslationCalleeName,
   isVisibleText,
   normalizeAttributeName,
@@ -13,8 +15,6 @@ import {
   translationBindingKeys,
   translationHookNames,
   translationModules,
-  userFacingAttributes,
-  userFacingVariableNames,
 } from './i18n-taxonomy.js'
 import { createSourceIndex, positionAt, trimRange, type SourceIndex } from './source-range.js'
 import type {
@@ -160,7 +160,7 @@ function createStringLiteralCandidate(
     if (!t.isJSXIdentifier(jsxAttribute.node.name)) return undefined
     const rawName = jsxAttribute.node.name.name
     const attributeName = normalizeAttributeName(rawName)
-    if (!userFacingAttributes.has(attributeName) || isTechnicalValue(node.value)) return undefined
+    if (!isUserFacingAttribute(attributeName) || isTechnicalValue(node.value)) return undefined
     return createCandidate({
       node,
       value: node.value,
@@ -594,7 +594,8 @@ function detectTranslationBindings(ast: t.File): Set<string> {
       if (
         !translationHookNames.has(callee) &&
         !callee.endsWith('.useTranslation') &&
-        !callee.endsWith('.useI18n')
+        !callee.endsWith('.useI18n') &&
+        !/^use[A-Za-z]*(?:i18n|translat|locale|intl)/iu.test(callee)
       )
         return
       const id = path.node.id
@@ -678,13 +679,13 @@ function isTechnicalCallee(callee: t.Expression | t.V8IntrinsicIdentifier): bool
 function userFacingVariableFromPath(path: NodePath<t.Node>): string | undefined {
   const parent = path.parentPath
   if (parent?.isVariableDeclarator() && t.isIdentifier(parent.node.id)) {
-    return userFacingVariableNames.has(parent.node.id.name) ? parent.node.id.name : undefined
+    return isUserFacingVariable(parent.node.id.name) ? parent.node.id.name : undefined
   }
   if (parent?.isAssignmentExpression() && t.isIdentifier(parent.node.left)) {
-    return userFacingVariableNames.has(parent.node.left.name) ? parent.node.left.name : undefined
+    return isUserFacingVariable(parent.node.left.name) ? parent.node.left.name : undefined
   }
   if (parent?.isObjectProperty() && t.isIdentifier(parent.node.key) && !parent.node.computed) {
-    return userFacingVariableNames.has(parent.node.key.name) ? parent.node.key.name : undefined
+    return isUserFacingVariable(parent.node.key.name) ? parent.node.key.name : undefined
   }
   // `useState('...')`, `useState<string>('...')`, param defaults `f(x = 'hi')`.
   if (parent?.isCallExpression()) {
@@ -693,13 +694,13 @@ function userFacingVariableFromPath(path: NodePath<t.Node>): string | undefined 
   }
   if (parent?.isAssignmentPattern()) {
     const left = parent.node.left
-    if (t.isIdentifier(left) && userFacingVariableNames.has(left.name)) return left.name
+    if (t.isIdentifier(left) && isUserFacingVariable(left.name)) return left.name
     return undefined
   }
   // Destructuring default: `const { title = 'Hi' } = props` — only when the
   // key itself is user-facing.
   if (parent?.isObjectProperty() && t.isAssignmentPattern(parent.node.value)) {
-    if (t.isIdentifier(parent.node.key) && userFacingVariableNames.has(parent.node.key.name)) {
+    if (t.isIdentifier(parent.node.key) && isUserFacingVariable(parent.node.key.name)) {
       return parent.node.key.name
     }
     return undefined

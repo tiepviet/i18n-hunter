@@ -53,8 +53,8 @@ Result:
 - Prettier check: PASS
 - ESLint: PASS
 - TypeScript: PASS
-- Vitest: 35 files, 232 tests PASS (re-baselined 2026-12-02)
-- Coverage: 82.64% statements, 73.94% branches, 90% functions, 85.72% lines (re-baselined 2026-12-02)
+- Vitest: 36 files, 239 tests PASS (re-baselined 2026-12-03)
+- Coverage: 82.98% statements, 74.4% branches, 90.63% functions, 85.96% lines (re-baselined 2026-12-03)
 - CLI subprocess smoke: PASS
 - Packed-package smoke: PASS
 - Production dependency audit (`npm audit --omit=dev --audit-level=high`): 0 vulnerabilities
@@ -115,12 +115,18 @@ examples/vue-app: PASS
 |  27 | Scan throughput and skipped work are reported                         | `review-fixes.test.ts`, `scripts/benchmark.mjs`                 | Observability        | PASS   |
 |  28 | Vue injection reuses aliased hooks instead of adding a second hook    | `review-fixes.test.ts`                                          | Correctness          | PASS   |
 |  29 | Interruption maps to exit 130; output paths reject symlinks/wrong ext | `review-fixes.test.ts`                                          | Reliability/security | PASS   |
+|  30 | `skip: true` leaves a finding untouched                               | `usability.test.ts`                                             | Usability            | PASS   |
+|  31 | `--allow-partial` applies supported findings, skips unsupported       | `usability.test.ts`                                             | Usability            | PASS   |
+|  32 | Review shows source values from redacted reports                      | `usability.test.ts`                                             | Usability            | PASS   |
+|  33 | Catalog preserves translations and reports collisions                 | `usability.test.ts`                                             | Usability            | PASS   |
+|  34 | Config file + `--exclude` + configurable taxonomy                     | `usability.test.ts`                                             | Usability            | PASS   |
+|  35 | `migrate` applies, catalogs, and honours `--dry-run`                  | `usability.test.ts`                                             | Usability            | PASS   |
 
 `npm run benchmark` generates 1k/10k/100k synthetic file fixtures in a temporary directory and prints throughput and skipped-file counts. It is opt-in and not part of `npm run verify`. Measured on this machine: 1k = 470 ms / 2128 files/s; 10k = 1823 ms / 5486 files/s; 100k = 4015 ms with the 50k file cap and 10k finding cap producing 39,999 skipped files.
 
 ## Intentional boundaries
 
-- Class React components, utility modules without a proven translation binding, Vue Options API scripts, and external SFC blocks are reported unsupported rather than modified unsafely.
+- Class React components, utility modules without a proven translation binding, Vue Options API scripts, and external SFC blocks are reported unsupported rather than modified unsafely; `apply --allow-partial` leaves them untouched instead of blocking the rest of the batch.
 - Locale catalog generation is outside the source-transform contract and is documented explicitly.
 - Multi-file commit uses per-file atomic rename plus a recoverable journal; it does not claim a single OS-level transaction.
 

@@ -54,7 +54,7 @@ Reports are strict runtime-validated JSON. Unknown fields, invalid hashes, dupli
 
 ## Editable fields
 
-Only `suggestedKey` is intended for manual editing. It must match:
+`suggestedKey` and `skip` are the only fields intended for manual editing. Setting `"skip": true` keeps the finding in the report (and in fresh-AST verification) but excludes it from transformation and catalog generation. `suggestedKey` must match:
 
 ```text
 ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){1,14}$

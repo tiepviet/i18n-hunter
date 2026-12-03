@@ -195,6 +195,43 @@ export function normalizeAttributeName(name: string): string {
   return kebab
 }
 
+const userFacingAttributeSuffix =
+  /-(?:label|title|text|message|description|placeholder|tooltip|error|warning|hint)$/u
+const referenceAttributeSuffix = /-(?:id|by|for|href|src|url|class|name|key|value)$/u
+
+/** Built-in list plus conventional custom-component prop names (`myLabel`, `ariaTitle`). */
+export function isUserFacingAttribute(name: string): boolean {
+  const normalized = normalizeAttributeName(name)
+  if (userFacingAttributes.has(normalized)) return true
+  return userFacingAttributeSuffix.test(normalized) && !referenceAttributeSuffix.test(normalized)
+}
+
+const userFacingVariableSuffix =
+  /(?:Label|Title|Message|Text|Description|Placeholder|Tooltip|Hint|ErrorText|WarningText)$/u
+
+/** Built-in list plus conventional variable names (`buttonLabel`, `errorMessage`). */
+export function isUserFacingVariable(name: string): boolean {
+  return userFacingVariableNames.has(name) || userFacingVariableSuffix.test(name)
+}
+
+/**
+ * Process-wide extension from `i18n-hunter.config.json`. This is a local CLI,
+ * so mutating the shared sets at startup is simpler than threading config
+ * through every parser call.
+ */
+export function configureTaxonomy(config: {
+  userAttributes?: string[]
+  userVariables?: string[]
+  translationModulesExtra?: string[]
+  translationHooksExtra?: string[]
+}): void {
+  for (const name of config.userAttributes ?? [])
+    userFacingAttributes.add(normalizeAttributeName(name))
+  for (const name of config.userVariables ?? []) userFacingVariableNames.add(name)
+  for (const name of config.translationModulesExtra ?? []) translationModules.add(name)
+  for (const name of config.translationHooksExtra ?? []) translationHookNames.add(name)
+}
+
 export function isVisibleText(value: string): boolean {
   return /[\p{L}\p{N}]/u.test(value)
 }

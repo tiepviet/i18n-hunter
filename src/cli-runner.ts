@@ -1,9 +1,12 @@
 import { relative, resolve } from 'node:path'
 import { applyReport, cleanTransactions, rollbackTransactions } from './applier.js'
+import { generateCatalogFromFile } from './catalog.js'
+import { loadScannerConfigFile } from './config.js'
 import { parseCliArgs, type ParsedCliArgs } from './cli-args.js'
 import { HunterError, safeMessage } from './errors.js'
 import { assertPathHasNoSymlinks } from './path-policy.js'
 import { exportReport, generateSummary } from './report-formatter.js'
+import { reviewReportFile } from './review.js'
 import { scanForHardcodedStrings } from './scanner.js'
 import { syncReportMd } from './sync-report.js'
 import { packageVersion } from './version.js'
@@ -25,6 +28,9 @@ Commands:
   scan       Find hardcoded user-facing strings
   apply      Apply a reviewed v2 JSON report transactionally
   sync       Regenerate Markdown from a v2 JSON report
+  review     Print a source-backed finding/key table (redacted reports included)
+  catalog    Create/extend a locale JSON from report keys (no translations inferred)
+  migrate    Scan, apply supported findings, and extend the locale catalog in one step
   rollback   Restore the active transaction chain
   clean      Remove managed transaction state
 
@@ -44,6 +50,7 @@ Options:
   --base <dir>                 Project root (default: current directory)
   --path <path>                File/directory to scan; repeatable
   --paths <a,b>                Comma-separated scan paths (repeatable, accumulates)
+  --exclude <a,b>              Extra ignore patterns (repeatable, accumulates)
   --output <dir>               Report directory (default: i18n-reports)
   --filename <name>            Report basename without extension
   --format <json|md|json,md>   Output format (default: json,md)
@@ -65,11 +72,24 @@ Usage:
 Options:
   --base <dir>          Project root (default: current directory)
   --state-dir <dir>     Managed transaction state (default: .i18n-hunter)
-  --dry-run             Print unified diffs without writing`,
+  --dry-run             Print unified diffs without writing
+  --allow-partial       Transform supported findings, skip unsupported ones`,
   sync: `i18n-hunter sync — Regenerate Markdown from JSON
 
 Usage:
   i18n-hunter sync --report <report.json> [--output <report.md>]`,
+  review: `i18n-hunter review — Print findings with source values and suggested keys
+
+Usage:
+  i18n-hunter review --report <report.json> [--base <dir>]`,
+  catalog: `i18n-hunter catalog — Create/extend a locale JSON from report keys
+
+Usage:
+  i18n-hunter catalog --report <report.json> [--base <dir>] [--output <file>] [--locale <en>]`,
+  migrate: `i18n-hunter migrate — Scan, apply supported findings, extend the locale catalog
+
+Usage:
+  i18n-hunter migrate [--base <dir>] [--path <path>] [--exclude <a,b>] [--locale <en>] [--dry-run]`,
   rollback: `i18n-hunter rollback — Restore the active transaction chain
 
 Usage:
@@ -116,6 +136,12 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         return await runApply(args, io)
       case 'sync':
         return await runSync(args, io)
+      case 'review':
+        return runReview(args, io)
+      case 'catalog':
+        return runCatalog(args, io)
+      case 'migrate':
+        return await runMigrate(args, io)
       case 'rollback':
         return await runRollback(args, io)
       case 'clean':
@@ -140,15 +166,26 @@ async function runScan(args: Extract<ParsedCliArgs, { kind: 'scan' }>, io: CliIo
     outputRelative && !outputRelative.startsWith('..') && outputRelative !== ''
       ? [`${outputRelative}/**`]
       : []
+  const fileConfig = loadScannerConfigFile(basePath)
+  const configuredExcludes = [
+    ...(fileConfig.excludePatterns ?? []),
+    ...(args.excludePatterns ?? []),
+    ...extraExcludes,
+  ]
+  const limits = {
+    ...(fileConfig.limits ?? {}),
+    ...Object.fromEntries(Object.entries(args.limits).filter(([, value]) => value !== undefined)),
+  }
   const startedAt = Date.now()
   const report = await scanForHardcodedStrings(
     {
+      ...fileConfig,
       ...(args.scanPaths ? { scanPaths: args.scanPaths } : {}),
-      includeValues: args.includeValues,
-      readableKeys: args.readableKeys,
+      includeValues: args.valueMode ? args.includeValues : (fileConfig.includeValues ?? false),
+      readableKeys: args.readableKeys || fileConfig.readableKeys === true,
       ...(args.stateDir ? { stateDir: args.stateDir } : {}),
-      ...(extraExcludes.length > 0 ? { excludePatterns: extraExcludes } : {}),
-      limits: args.limits,
+      ...(configuredExcludes.length > 0 ? { excludePatterns: configuredExcludes } : {}),
+      limits,
       ...(io.interrupted ? { interrupted: io.interrupted } : {}),
     },
     basePath,
@@ -193,10 +230,15 @@ async function runApply(
     basePath: resolve(cwd, args.base),
     stateDir: args.stateDir,
     dryRun: args.dryRun,
+    allowPartial: args.allowPartial,
     ...(io.interrupted ? { interrupted: io.interrupted } : {}),
   })
   io.stdout(`${args.dryRun ? 'Dry run: ' : 'Applied: '}${result.modifiedFiles.length} file(s)\n`)
   for (const diff of result.diffs) io.stdout(`${diff}\n`)
+  for (const diagnostic of result.diagnostics) {
+    io.stderr(`[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}: ${diagnostic.message}\n`)
+  }
+  if (result.skipped.length > 0) io.stdout(`Skipped file(s): ${result.skipped.join(', ')}\n`)
   if (result.transactionId) io.stdout(`Transaction: ${result.transactionId}\n`)
   return 0
 }
@@ -209,6 +251,90 @@ async function runSync(args: Extract<ParsedCliArgs, { kind: 'sync' }>, io: CliIo
   )
   io.stdout(`Synced ${result.findingsRendered} finding(s): ${result.mdPath}\n`)
   return 0
+}
+
+function runReview(args: Extract<ParsedCliArgs, { kind: 'review' }>, io: CliIo): number {
+  io.stdout(reviewReportFile(resolve(io.cwd(), args.report), resolve(io.cwd(), args.base)))
+  return 0
+}
+
+function runCatalog(args: Extract<ParsedCliArgs, { kind: 'catalog' }>, io: CliIo): number {
+  const result = generateCatalogFromFile(resolve(io.cwd(), args.report), {
+    basePath: resolve(io.cwd(), args.base),
+    ...(args.output ? { outputPath: args.output } : {}),
+    ...(args.locale ? { locale: args.locale } : {}),
+  })
+  io.stdout(
+    `Catalog ${result.path}: ${result.added} added, ${result.preserved} preserved, ${result.total} total.\n`,
+  )
+  for (const collision of result.collisions)
+    io.stderr(`[WARNING] E_CATALOG_COLLISION: ${collision}\n`)
+  return 0
+}
+
+async function runMigrate(
+  args: Extract<ParsedCliArgs, { kind: 'migrate' }>,
+  io: CliIo,
+): Promise<number> {
+  const cwd = io.cwd()
+  const basePath = resolve(cwd, args.base)
+  const fileConfig = loadScannerConfigFile(basePath)
+  const outputDir = resolve(basePath, 'i18n-reports')
+  assertPathHasNoSymlinks(outputDir)
+  const outputRelative = relative(basePath, outputDir).replace(/\\/gu, '/')
+  const excludes = [
+    ...(fileConfig.excludePatterns ?? []),
+    ...(args.excludePatterns ?? []),
+    ...(outputRelative && !outputRelative.startsWith('..') ? [`${outputRelative}/**`] : []),
+  ]
+  const report = await scanForHardcodedStrings(
+    {
+      ...fileConfig,
+      ...(args.scanPaths ? { scanPaths: args.scanPaths } : {}),
+      excludePatterns: excludes,
+      ...(io.interrupted ? { interrupted: io.interrupted } : {}),
+    },
+    basePath,
+  )
+  const [reportPath] = exportReport(report, {
+    outputDir,
+    filename: 'migrate-report',
+    json: true,
+    markdown: false,
+  })
+  if (!reportPath) throw new HunterError('E_IO', 'Unable to write migration report')
+
+  const apply = await applyReport(reportPath, {
+    basePath,
+    stateDir: args.stateDir ?? fileConfig.stateDir ?? '.i18n-hunter',
+    allowPartial: true,
+    dryRun: args.dryRun,
+    ...(io.interrupted ? { interrupted: io.interrupted } : {}),
+  })
+  io.stdout(
+    `${args.dryRun ? 'Dry run' : 'Migrated'}: ${apply.modifiedFiles.length} file(s), ${report.findings.length} finding(s), ${report.summary.filesDiscovered} file(s) discovered.\n`,
+  )
+  io.stdout(`Report: ${reportPath}\n`)
+  if (!args.dryRun) {
+    const catalog = generateCatalogFromFile(reportPath, {
+      basePath,
+      ...(args.locale ? { locale: args.locale } : {}),
+    })
+    io.stdout(
+      `Catalog: ${catalog.path} (${catalog.added} added, ${catalog.preserved} preserved).\n`,
+    )
+    for (const collision of catalog.collisions)
+      io.stderr(`[WARNING] E_CATALOG_COLLISION: ${collision}\n`)
+  }
+  for (const diagnostic of [...report.diagnostics, ...apply.diagnostics]) {
+    io.stderr(`[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}: ${diagnostic.message}\n`)
+  }
+  if (apply.transactionId) io.stdout(`Transaction: ${apply.transactionId}\n`)
+  const blocking = report.diagnostics.filter(
+    (diagnostic) =>
+      diagnostic.severity === 'error' && diagnostic.code !== 'E_UNSUPPORTED_TRANSFORM',
+  )
+  return blocking.length > 0 ? 2 : 0
 }
 
 async function runRollback(

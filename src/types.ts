@@ -86,6 +86,8 @@ export interface ScanResult {
   component?: ComponentContext
   isNotification?: boolean
   notificationType?: NotificationType
+  /** Reviewer opt-out: keep the finding in the report but do not transform it. */
+  skip?: boolean
 }
 
 export interface CategorizedResults {
@@ -152,4 +154,12 @@ export interface ScannerConfig {
   stateDir?: string
   /** Cooperative cancellation probe, checked between source files. */
   interrupted?: () => boolean
+  /** Extra user-facing attribute names (kebab/camel accepted). */
+  userAttributes?: string[]
+  /** Extra variable names whose string literals are treated as user-facing. */
+  userVariables?: string[]
+  /** Extra i18n module specifiers whose imports prove a translation binding. */
+  translationModulesExtra?: string[]
+  /** Extra hook names that expose a `t`-like binding. */
+  translationHooksExtra?: string[]
 }

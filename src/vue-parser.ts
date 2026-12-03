@@ -4,9 +4,9 @@ import {
   isTechnicalCalleeName,
   isTechnicalValue,
   isTranslationCalleeName,
+  isUserFacingAttribute,
   isVisibleText,
   normalizeAttributeName,
-  userFacingAttributes,
 } from './i18n-taxonomy.js'
 import { HunterError, safeMessage } from './errors.js'
 import { calleeName, parseJavaScriptSource } from './javascript-extractor.js'
@@ -514,7 +514,7 @@ function addAttributeCandidate(
   const rawName: string | undefined = typeof node.name === 'string' ? node.name : undefined
   const attributeName: string | undefined =
     rawName !== undefined ? normalizeAttributeName(rawName) : undefined
-  if (!attributeName || !userFacingAttributes.has(attributeName) || !node.value?.loc) return
+  if (!attributeName || !isUserFacingAttribute(attributeName) || !node.value?.loc) return
   const raw = node.value.loc.source as string
   const quote = raw[0]
   const valueRaw = quote === '"' || quote === "'" ? raw.slice(1, -1) : raw
@@ -600,7 +600,7 @@ function addDirectiveCandidate(
       }
       if (
         !isConditionalVText &&
-        (!normalizedArgument || !userFacingAttributes.has(normalizedArgument))
+        (!normalizedArgument || !isUserFacingAttribute(normalizedArgument))
       ) {
         diagnostics.push({
           severity: 'info',
@@ -672,7 +672,7 @@ function addDirectiveCandidate(
     })
     return
   }
-  if (!isVText && (!argument || !userFacingAttributes.has(argument))) {
+  if (!isVText && (!argument || !isUserFacingAttribute(argument))) {
     diagnostics.push({
       severity: 'info',
       code: 'E_UNSUPPORTED_TRANSFORM',

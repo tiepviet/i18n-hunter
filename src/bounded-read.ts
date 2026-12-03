@@ -25,7 +25,15 @@ export function readTextFileBounded(path: string, maxBytes: number): string {
   }
   try {
     const stats = fstatSync(descriptor)
-    if (!stats.isFile() || stats.dev !== pathStats.dev || stats.ino !== pathStats.ino) {
+    // dev/ino are only comparable when both sides provide real values. On
+    // Windows they can differ between fstat and lstat for the same file, so
+    // the post-open lstat re-check below is the authority there.
+    const identityComparable =
+      pathStats.dev !== 0 && pathStats.ino !== 0 && stats.dev !== 0 && stats.ino !== 0
+    if (
+      !stats.isFile() ||
+      (identityComparable && (stats.dev !== pathStats.dev || stats.ino !== pathStats.ino))
+    ) {
       throw new HunterError('E_IO', `File changed while opening: ${path}`, path)
     }
     // Windows limitation: dev/ino are both 0, so a symlink swapped in between

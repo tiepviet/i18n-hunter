@@ -15,6 +15,7 @@ import {
 import { parseReactSource } from './react-parser.js'
 import { ExtractionReportSchema } from './report-schema.js'
 import { hashText } from './source-range.js'
+import { configureTaxonomy } from './i18n-taxonomy.js'
 import {
   findingCategories,
   type Diagnostic,
@@ -31,6 +32,7 @@ export async function scanForHardcodedStrings(
   basePath: string = process.cwd(),
 ): Promise<ExtractionReport> {
   const config = createScannerConfig(userConfig)
+  configureTaxonomy(config)
   const root = canonicalizeRoot(basePath)
   const limits = resolveScanLimits(config.limits)
   const discovery = discoverSourceFiles(root, {

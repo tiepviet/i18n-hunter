@@ -20,14 +20,21 @@ export interface TransformPlan {
   diagnostics: Diagnostic[]
 }
 
+export interface TransformOptions {
+  /** Turn per-finding unsupported scopes into warnings instead of failing the file. */
+  allowPartial?: boolean
+}
+
 export async function createFileTransformPlan(
   content: string,
   filePath: string,
   findings: ScanResult[],
+  options: TransformOptions = {},
 ): Promise<TransformPlan> {
   validateFindingsAgainstSource(content, findings)
   await verifyReportStructure(content, filePath, findings)
-  if (findings.length === 0) {
+  const active = findings.filter((finding) => finding.skip !== true)
+  if (active.length === 0) {
     return {
       content,
       originalHash: hashText(content),
@@ -41,12 +48,13 @@ export async function createFileTransformPlan(
   const isVue = isVueSourcePath(filePath)
   const isTypeScript = isTypeScriptSourcePath(filePath)
   const bindingPlan = isVue
-    ? planVueBindings(content, filePath, findings)
-    : planReactBindings(content, filePath, findings)
+    ? planVueBindings(content, filePath, active)
+    : planReactBindings(content, filePath, active)
   const edits = [...bindingPlan.edits]
+  const diagnostics: Diagnostic[] = []
 
   const unsupported: string[] = []
-  for (const finding of findings) {
+  for (const finding of active) {
     try {
       const binding = bindingForFinding(finding, bindingPlan.bindings, isVue)
       edits.push({
@@ -63,7 +71,19 @@ export async function createFileTransformPlan(
       })
     } catch (error) {
       if (error instanceof HunterError && error.code === 'E_UNSUPPORTED_TRANSFORM') {
-        unsupported.push(`${finding.filePath}:${finding.lineNumber} (${finding.transform})`)
+        const location = `${finding.filePath}:${finding.lineNumber} (${finding.transform})`
+        if (options.allowPartial) {
+          diagnostics.push({
+            severity: 'warning',
+            code: 'E_UNSUPPORTED_TRANSFORM',
+            message: `Skipped unsupported finding: ${location}`,
+            filePath: finding.filePath,
+            lineNumber: finding.lineNumber,
+            columnNumber: finding.columnNumber,
+          })
+          continue
+        }
+        unsupported.push(location)
         continue
       }
       throw error
@@ -85,7 +105,7 @@ export async function createFileTransformPlan(
     finalHash: hashText(transformed),
     changed: transformed !== content,
     edits,
-    diagnostics: [],
+    diagnostics,
   }
 }
 

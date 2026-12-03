@@ -123,7 +123,15 @@ export function readJsonBounded(path: string, maxBytes = defaultMaxJsonBytes): u
 
   try {
     const stats = fstatSync(descriptor)
-    if (!stats.isFile() || stats.dev !== pathStats.dev || stats.ino !== pathStats.ino) {
+    // Windows may report differing dev/ino for the same opened file; compare
+    // identities only when both sides are meaningful and rely on the post-open
+    // lstat re-check otherwise.
+    const identityComparable =
+      pathStats.dev !== 0 && pathStats.ino !== 0 && stats.dev !== 0 && stats.ino !== 0
+    if (
+      !stats.isFile() ||
+      (identityComparable && (stats.dev !== pathStats.dev || stats.ino !== pathStats.ino))
+    ) {
       throw new HunterError('E_JSON_INVALID', `JSON file changed while opening: ${path}`)
     }
     // Windows limitation: dev/ino are both 0, so a symlink swapped in between

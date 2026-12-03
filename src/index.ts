@@ -18,7 +18,12 @@ export type {
 } from './types.js'
 export { findingCategories, transformKinds } from './types.js'
 
-export { createScannerConfig, defaultScannerConfig } from './config.js'
+export {
+  configFileNames,
+  createScannerConfig,
+  defaultScannerConfig,
+  loadScannerConfigFile,
+} from './config.js'
 export { HunterError, errorMessage, safeMessage } from './errors.js'
 export type { HunterErrorCode } from './errors.js'
 export {
@@ -51,7 +56,10 @@ export type { CliIo } from './cli-runner.js'
 export {
   categoryForContext,
   categoryForTag,
+  configureTaxonomy,
   isTechnicalValue,
+  isUserFacingAttribute,
+  isUserFacingVariable,
   isVisibleText,
   normalizeAttributeName,
 } from './i18n-taxonomy.js'
@@ -65,6 +73,9 @@ export { applyReport, rollbackTransactions, cleanTransactions } from './applier.
 export type { ApplyOptions, ApplyResult, RollbackResult, CleanResult } from './applier.js'
 export { syncReportMd } from './sync-report.js'
 export type { SyncResult } from './sync-report.js'
+export { formatReview, reviewReportFile } from './review.js'
+export { generateCatalog, generateCatalogFromFile } from './catalog.js'
+export type { CatalogOptions, CatalogResult } from './catalog.js'
 export {
   categorizeFindings,
   exportReport,

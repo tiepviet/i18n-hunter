@@ -79,6 +79,7 @@ export const ScanResultSchema = z
     component: componentSchema.optional(),
     isNotification: z.boolean().optional(),
     notificationType: z.enum(['success', 'error', 'info', 'warning']).optional(),
+    skip: z.boolean().optional(),
   })
   .superRefine((finding, context) => {
     if (finding.range.end <= finding.range.start) {

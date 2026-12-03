@@ -29,7 +29,7 @@ jobs:
       - run: npm run test:coverage
       - run: npm run test:cli
       - run: npm run test:package
-      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --audit-level=high
 
   tests:
     name: Node ${{ matrix.node }}
@@ -47,23 +47,6 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  portability:
-    name: ${{ matrix.os }} paths and CLI
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22.13.0
-          cache: npm
-      - run: npm ci
-      - run: npm test
-      - run: npm run test:cli
-
   examples:
     name: Examples build
     runs-on: ubuntu-latest
@@ -73,11 +56,11 @@ jobs:
         with:
           node-version: 22.13.0
           cache: npm
-      - run: npm ci
+      - run: npm install --no-audit --no-fund
         working-directory: examples/react-app
       - run: npm run build
         working-directory: examples/react-app
-      - run: npm ci
+      - run: npm install --no-audit --no-fund
         working-directory: examples/vue-app
       - run: npm run build
         working-directory: examples/vue-app

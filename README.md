@@ -37,7 +37,7 @@ React parsing works without additional packages. Vue scanning requires the optio
 npm install --save-dev @vue/compiler-sfc @vue/compiler-dom
 ```
 
-The target project must already use `vue-i18n` or `react-i18next` if the generated code should run. `i18n-hunter` transforms source; it does not invent or update locale catalogs.
+The target project must already use `vue-i18n` or `react-i18next` if the generated code should run. Source transformation and locale-catalog extension are separate, opt-in steps; generated catalog values are empty placeholders and translations are never inferred.
 
 ## Workflow
 
@@ -51,18 +51,30 @@ npx i18n-hunter scan --include-values
 # Opt in to readable, value-derived key segments as well.
 npx i18n-hunter scan --include-values --readable-keys
 
-# 2. Edit only suggestedKey values in the v2 JSON report.
-# 3. Preview the exact transformation.
+# 2. Review findings with source values, even from redacted reports.
+npx i18n-hunter review --report ./i18n-reports/<report>.json
+
+# 3. Edit suggestedKey values in the v2 JSON report, or set "skip": true
+#    on any finding that should stay untouched.
+
+# 4. Preview the exact transformation.
 npx i18n-hunter apply --report ./i18n-reports/<report>.json --dry-run
 
-# 4. Commit the reviewed transformation.
-npx i18n-hunter apply --report ./i18n-reports/<report>.json
+# 5. Commit the reviewed transformation. Add --allow-partial to apply
+#    transformable findings while leaving unsupported scopes untouched.
+npx i18n-hunter apply --report ./i18n-reports/<report>.json --allow-partial
 
-# 5. Restore the full active transaction chain if needed.
+# 6. Create/extend the locale catalog with the reviewed keys.
+npx i18n-hunter catalog --report ./i18n-reports/<report>.json
+
+# 7. Restore the full active transaction chain if needed.
 npx i18n-hunter rollback
 
-# 6. Remove rolled-back managed transaction state.
+# 8. Remove rolled-back managed transaction state.
 npx i18n-hunter clean --yes
+
+# One-step alternative for a first pass: scan + partial apply + catalog.
+npx i18n-hunter migrate
 ```
 
 ## Commands
@@ -80,6 +92,7 @@ Key options:
 | `--base <dir>`                      | Project root                         | Current directory    |
 | `--path <path>`                     | File/directory to scan; repeatable   | `src`                |
 | `--paths <a,b>`                     | Comma-separated compatibility alias  | —                    |
+| `--exclude <a,b>`                   | Extra ignore patterns; repeatable    | —                    |
 | `--output <dir>`                    | Report directory                     | `i18n-reports`       |
 | `--filename <name>`                 | Report basename                      | Timestamp-based name |
 | `--format <json\|md\|json,md>`      | Report formats                       | `json,md`            |
@@ -98,12 +111,16 @@ Tests, dependency output, generated output, reports, and transaction state are e
 
 Reports use opaque random keys by default, so two identical scans produce different `suggestedKey` values and timestamps. Use `--readable-keys` for stable value-derived keys when diffing reports in CI. `exportReport` never overwrites: colliding basenames suffix `-1…-100`.
 
-One unsupported finding makes the report `complete:false` and `apply` refuses the whole batch. `apply` lists every unsupported finding (`file:line (transform)`) so the batch can be resolved manually and regenerated.
+One unsupported finding makes the report `complete:false`. Strict `apply` refuses the whole batch; `apply --allow-partial` transforms the supported findings and skips the unsupported ones (each reported as a warning). Findings marked `"skip": true` are always left untouched.
+
+### Configuration file
+
+`i18n-hunter.config.json` (or `.i18n-hunter.json`) in the project root can set `scanPaths`, `includePatterns`, `excludePatterns`, `limits`, `includeValues`, `readableKeys`, `stateDir`, `userAttributes`, `userVariables`, `translationModulesExtra`, and `translationHooksExtra`. CLI flags override file values; `--exclude` and `--path` accumulate. Unknown keys are rejected.
 
 ### `apply`
 
 ```bash
-i18n-hunter apply --report <report.json> [--base <dir>] [--state-dir <dir>] [--dry-run]
+i18n-hunter apply --report <report.json> [--base <dir>] [--state-dir <dir>] [--dry-run] [--allow-partial]
 ```
 
 Apply performs all validation and compilation before creating a transaction. Backups are stored under `.i18n-hunter/` by default; no adjacent `.bak` files are created.
@@ -117,6 +134,30 @@ i18n-hunter sync --report <report.json> [--output <report.md>]
 ```
 
 Markdown is deterministically derived from the canonical `findings` array. Summary and category data are never accepted as a second source of truth.
+
+### `review`
+
+```bash
+i18n-hunter review --report <report.json> [--base <dir>]
+```
+
+Prints `file:line:col [category/context] value -> suggestedKey` for every finding. The value is read from local source when the report is redacted, so reviews stay usable without weakening redaction.
+
+### `catalog`
+
+```bash
+i18n-hunter catalog --report <report.json> [--base <dir>] [--output <file>] [--locale <en>]
+```
+
+Creates or extends a locale JSON (existing `locales/<locale>.json`, `src/locales/...`, `public/locales/<locale>/translation.json`, or a new file). Existing translations are preserved; new keys get `""`. Conflicting key paths are reported as `E_CATALOG_COLLISION`. Skipped findings are excluded.
+
+### `migrate`
+
+```bash
+i18n-hunter migrate [--base <dir>] [--path <path>] [--exclude <a,b>] [--locale <en>] [--dry-run]
+```
+
+One-step scan → partial apply → catalog. Intended for a first mechanical pass; review the resulting report and catalog before committing.
 
 ### `rollback`
 
@@ -157,7 +198,9 @@ The state directory is never treated as source: `scan` excludes it and `apply` r
 - `use client` directives, shebangs, and license headers are preserved
 - `React.useTranslation()` namespaced hooks are recognized
 
-Class components, plain utility modules, React render functions outside a component scope, and Vue Options API script strings are reported as unsupported rather than transformed with an unsafe hook. `apply` lists every unsupported finding (`file:line (transform)`) so the batch can be resolved manually and regenerated. Vue Options API template-only findings do not require a script binding and are transformable.
+Class components, plain utility modules, React render functions outside a component scope, and Vue Options API script strings are reported as unsupported rather than transformed with an unsafe hook. Strict `apply` lists every unsupported finding (`file:line (transform)`); `apply --allow-partial` transforms the rest. Vue Options API template-only findings do not require a script binding and are transformable.
+
+Custom component props and variables are recognized by convention (names ending in `-label`, `-title`, `-text`, `-message`, `-description`, `-placeholder`, `-tooltip`, `-hint`, or their camelCase equivalents); ID/reference-like names are excluded. Additional names and i18n modules/hooks can be configured in `i18n-hunter.config.json`.
 
 ## Privacy
 

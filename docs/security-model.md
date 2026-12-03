@@ -16,7 +16,7 @@ Reports, manifests, source paths, and translation keys are untrusted input even 
   represent POSIX modes, so state/backups rely on the user's profile directory
   protections. Keep the state directory on encrypted local storage and do not commit it.
 - State roots, `transactions`, transaction directories, manifests, latest pointers, backups, and lock files reject symlink components.
-- Bounded file reads (`bounded-read`/`safe-json`) open with `O_NOFOLLOW` where available and verify the opened file descriptor matches the pre-open `lstat` via `dev`/`ino`.
+- Bounded file reads (`bounded-read`/`safe-json`) open with `O_NOFOLLOW` where available and compare the opened descriptor with the pre-open `lstat` via `dev`/`ino` when both report meaningful identities; otherwise the post-open `lstat` re-check is authoritative.
 - Manifests store only project-relative source paths and transaction-relative backups bound to those source paths.
 - Exclusive PID/token locks detect and recover locks left by dead processes on the same host; a same-host lock older than 24 hours is treated as stale even if the PID was recycled.
 - Locks are published atomically via a hard link so a lock file is never observed half-written; the record carries the owning hostname, PID, and token, which are surfaced on contention. Cross-host locks and corrupt locks are never treated as stale and require manual recovery, so shared filesystems cannot break mutual exclusion.
@@ -54,10 +54,10 @@ Reports, manifests, source paths, and translation keys are untrusted input even 
 
 ## Release security
 
-- CI tests supported Node versions and macOS/Windows path behavior.
-- Packed artifacts are installed into a clean React-only environment before publication.
+- CI tests supported Node versions and builds both example apps on Linux. Cross-OS path behavior is no longer a CI gate.
+- Packed artifacts are installed into a clean React-only environment on every CI run.
 - Actions are pinned to commit SHAs.
-- npm publication uses provenance and an OIDC trusted-publishing environment.
+- npm publication is manual: run `npm run verify && npm publish --provenance --access public` after CI is green. There is no automatic release workflow.
 - Dependency audit is a release gate.
 - The CLI version falls back to a hardcoded `FALLBACK_VERSION` when the build-time define is unavailable (e.g. vitest/tsx); `version-sync.test.ts` keeps it in sync with `package.json`.
 
@@ -67,4 +67,4 @@ This is not a sandbox for hostile code. Do not run it concurrently with an edito
 
 ## Windows symlink limitation
 
-On Windows `O_NOFOLLOW` is unavailable (`constants.O_NOFOLLOW` is undefined, so the open flag falls back to `0`) and `stat.dev`/`stat.ino` are both `0`, so the `dev`/`ino` comparison that detects symlink swaps on POSIX is vacuous. Bounded reads mitigate this with a best-effort post-open `lstat` re-check: if `dev`/`ino` are both `0`, the path is re-`lstat`ed after `open` and rejected when it is currently a symlink or no longer a regular file. This narrows but does not fully close the TOCTOU window — a symlink swapped in after the re-check can still be followed. Do not run against an actively hostile same-user filesystem on Windows; keep project and state directories on trusted local storage.
+On Windows `O_NOFOLLOW` is unavailable (`constants.O_NOFOLLOW` is undefined, so the open flag falls back to `0`) and `dev`/`ino` are unreliable (they may be `0` or differ between `fstat` and `lstat`), so the `dev`/`ino` comparison is skipped unless both sides are meaningful. Bounded reads mitigate this with a best-effort post-open `lstat` re-check: the path is re-`lstat`ed after `open` and rejected when it is currently a symlink or no longer a regular file. This narrows but does not fully close the TOCTOU window — a symlink swapped in after the re-check can still be followed. Do not run against an actively hostile same-user filesystem on Windows; keep project and state directories on trusted local storage.

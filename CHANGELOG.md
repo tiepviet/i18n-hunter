@@ -28,6 +28,9 @@
 - Technical values (URLs, paths, mailto links) are now excluded from JSX attributes, JSX text nodes, and Vue template text nodes; dotted translation keys are no longer misclassified as technical.
 - Aliased translation-hook bindings and nested notification receivers are recognized; computed technical callees are excluded.
 - Public Vue helpers now surface parse errors as bounded `HunterError`s.
+- Reports accept `"skip": true` on a finding, leaving it untouched while keeping AST verification complete.
+- `apply --allow-partial` transforms supported findings and skips unsupported scopes instead of refusing the whole batch.
+- Attribute/variable recognition now follows naming conventions (custom props/hooks) and can be extended from the project config.
 
 ### Operations
 
@@ -42,6 +45,10 @@
 - Scan `--output` and `sync --output` reject symlinked paths; sync output must be a `.md` path.
 - Rollback now warns on stderr that restored files are mode-sanitized to `0o644`.
 - Upgraded development tooling (eslint, typescript-eslint, vitest, coverage) so the full-tree npm audit is clean.
+- Added `review`, `catalog`, and one-step `migrate` commands; catalogs preserve existing translations and report key collisions.
+- Added `i18n-hunter.config.json` support and `--exclude` for scan; CLI flags override and accumulate.
+- CI now runs only quality, Node-version, and example-build checks on Linux; the cross-OS job and automatic publish workflow were removed. Release is manual.
+- `dev`/`ino` identity checks are skipped when the filesystem cannot provide comparable values; the post-open `lstat` re-check remains authoritative.
 
 ### Breaking
 
