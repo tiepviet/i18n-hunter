@@ -54,7 +54,7 @@ Reports, manifests, source paths, and translation keys are untrusted input even 
 
 ## Release security
 
-- CI tests supported Node versions and builds both example apps on Linux. Cross-OS path behavior is no longer a CI gate.
+- CI tests supported Node versions, builds both example apps on Linux, and runs a Windows CLI smoke (scan/apply/sync/rollback/clean). The full cross-OS test matrix is no longer a gate.
 - Packed artifacts are installed into a clean React-only environment on every CI run.
 - Actions are pinned to commit SHAs.
 - npm publication is manual: run `npm run verify && npm publish --provenance --access public` after CI is green. There is no automatic release workflow.

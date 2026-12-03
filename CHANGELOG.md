@@ -47,7 +47,7 @@
 - Upgraded development tooling (eslint, typescript-eslint, vitest, coverage) so the full-tree npm audit is clean.
 - Added `review`, `catalog`, and one-step `migrate` commands; catalogs preserve existing translations and report key collisions.
 - Added `i18n-hunter.config.json` support and `--exclude` for scan; CLI flags override and accumulate.
-- CI now runs only quality, Node-version, and example-build checks on Linux; the cross-OS job and automatic publish workflow were removed. Release is manual.
+- CI now runs quality, a Node matrix, Linux example builds, and a minimal Windows CLI smoke; the full cross-OS test matrix and automatic publish workflow were removed. Release is manual.
 - `dev`/`ino` identity checks are skipped when the filesystem cannot provide comparable values; the post-open `lstat` re-check remains authoritative.
 
 ### Breaking
