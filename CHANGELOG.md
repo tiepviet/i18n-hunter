@@ -49,6 +49,7 @@
 - Added `i18n-hunter.config.json` support and `--exclude` for scan; CLI flags override and accumulate.
 - CI now runs quality, a Node matrix, Linux example builds, and a minimal Windows CLI smoke; the full cross-OS test matrix and automatic publish workflow were removed. Release is manual.
 - `dev`/`ino` identity checks are skipped when the filesystem cannot provide comparable values; the post-open `lstat` re-check remains authoritative.
+- Pinned GitHub Actions to the latest releases (`checkout` v7.0.1, `setup-node` v7.2.0).
 
 ### Breaking
 
