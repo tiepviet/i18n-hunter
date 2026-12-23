@@ -125,6 +125,7 @@ describe('p1 caps', () => {
       markdown: false,
     })
     const result = await applyReport(join(project.root, 'report.json'), {
+      experimentalReact: true,
       basePath: project.root,
       stateDir: '.state',
       dryRun: true,

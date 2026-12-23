@@ -65,6 +65,7 @@ export async function scanForHardcodedStrings(
         (error.code === 'E_SYMLINK_REJECTED' ||
           error.code === 'E_PATH_OUTSIDE_ROOT' ||
           error.code === 'E_FILE_LIMIT' ||
+          error.code === 'E_ENCODING' ||
           error.code === 'E_IO')
           ? error.code
           : 'E_IO'
@@ -74,7 +75,9 @@ export async function scanForHardcodedStrings(
         message:
           code === 'E_FILE_LIMIT'
             ? `File exceeds maxFileBytes (${limits.maxFileBytes})`
-            : 'Unable to read source file',
+            : code === 'E_ENCODING'
+              ? 'File is not valid UTF-8; convert or exclude it'
+              : 'Unable to read source file',
         filePath,
       })
       continue
@@ -287,6 +290,20 @@ function createReport(
 
 function boundDiagnostics(diagnostics: Diagnostic[]): Diagnostic[] {
   if (diagnostics.length <= 1000) return diagnostics
+  const problems = diagnostics.filter((diagnostic) => diagnostic.severity !== 'info')
+  if (problems.length < 1000) {
+    // Informational notes scale with template size and must never fail a scan.
+    let room = 999 - problems.length
+    const kept = diagnostics.filter(({ severity }) => severity !== 'info' || room-- > 0)
+    return [
+      ...kept,
+      {
+        severity: 'info',
+        code: 'E_FILE_LIMIT',
+        message: `Diagnostic limit exceeded: ${diagnostics.length - kept.length} informational entries omitted`,
+      },
+    ]
+  }
   return [
     ...diagnostics.slice(0, 999),
     {

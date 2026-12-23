@@ -75,7 +75,7 @@ describe('CLI runner', () => {
 
     expect(await runCli(['scan', '--filename', 'report', '--format', 'json'], context.io)).toBe(0)
     const report = join(project.root, 'i18n-reports/report.json')
-    expect(await runCli(['apply', '--report', report], context.io)).toBe(0)
+    expect(await runCli(['apply', '--experimental-react', '--report', report], context.io)).toBe(0)
     expect(project.read('src/App.tsx')).toContain("t('")
     expect(await runCli(['sync', '--report', report], context.io)).toBe(0)
     expect(await runCli(['rollback'], context.io)).toBe(0)

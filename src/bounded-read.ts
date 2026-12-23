@@ -60,7 +60,14 @@ export function readTextFileBounded(path: string, maxBytes: number): string {
     }
     // A concurrent truncate can make the read loop stop early; never return
     // the untouched NUL tail of the preallocated buffer.
-    return buffer.subarray(0, offset).toString('utf8')
+    try {
+      // A lossy decode would write U+FFFD into both the source and its backup.
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+        buffer.subarray(0, offset),
+      )
+    } catch {
+      throw new HunterError('E_ENCODING', `File is not valid UTF-8: ${path}`, path)
+    }
   } finally {
     closeSync(descriptor)
   }

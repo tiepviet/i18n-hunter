@@ -48,10 +48,9 @@ describe('M4 all-ancestor calls', () => {
     expect(result.candidates.some((c) => c.value === 'hello world here')).toBe(false)
   })
 
-  it('marks toast(foo(hello)) as notification', () => {
+  it('leaves arguments of an unknown call inside a notification untouched', () => {
     const result = extract(`toast(foo('hello world here'))\nexport const A = () => <div>Hi</div>`)
-    const found = result.candidates.find((c) => c.value === 'hello world here')
-    expect(found?.isNotification).toBe(true)
+    expect(result.candidates.map((c) => c.value)).toEqual(['Hi'])
   })
 
   it('filters JSON outer technical wrapping notification', () => {

@@ -1,6 +1,8 @@
 import { parse } from '@babel/parser'
+import type { NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 import { traverse } from './babel-compat.js'
+import { isUsableAt, type ExistingBinding } from './binding-scope.js'
 import { HunterError } from './errors.js'
 import { parserPlugins } from './javascript-extractor.js'
 import { isTypeScriptSourcePath } from './path-policy.js'
@@ -32,11 +34,8 @@ export function planVueBindings(
   const allNames = new Set<string>()
   let hasUseI18nImport = false
   let hookCallee = 'useI18n'
-  const reusable = new Set<string>()
-
-  // Parse each `<script setup>` slice independently so multi-block files do not
-  // reuse a stale AST or insertion offset.
-  const slices = new Map<string, string>()
+  const reusable = new Map<string, string>()
+  const insertions = new Map<string, number>()
   const isHookCallee = (callee: t.Node): boolean => {
     if (t.isIdentifier(callee, { name: hookCallee })) return true
     if (
@@ -51,7 +50,7 @@ export function planVueBindings(
   for (const component of setupComponents.values()) {
     if (!component) continue
     const slice = content.slice(component.start, component.end)
-    slices.set(component.id, slice)
+    const existing: ExistingBinding[] = []
     let ast: t.File
     try {
       ast = parse(slice, {
@@ -106,7 +105,7 @@ export function planVueBindings(
           t.isCallExpression(path.node.init.object) &&
           isHookCallee((path.node.init.object as t.CallExpression).callee)
         ) {
-          reusable.add(path.node.id.name)
+          addExisting(path, path.node.id, existing)
           return
         }
         if (!t.isObjectPattern(path.node.id) || !t.isCallExpression(path.node.init)) {
@@ -117,7 +116,7 @@ export function planVueBindings(
           (item): item is t.ObjectProperty =>
             t.isObjectProperty(item) && t.isIdentifier(item.key, { name: 't' }),
         )
-        if (property && t.isIdentifier(property.value)) reusable.add(property.value.name)
+        if (property && t.isIdentifier(property.value)) addExisting(path, property.value, existing)
       },
       Function(path) {
         const node = path.node
@@ -131,47 +130,61 @@ export function planVueBindings(
         if (path.node.param) collectVuePatternNames(path.node.param, allNames)
       },
     })
+    const offsets = findings
+      .filter((finding) => finding.component?.id === component.id)
+      .map((finding) => finding.range.start - component.start)
+    const usable = existing.find((binding) => isUsableAt(ast, binding, offsets))
+    if (usable) reusable.set(component.id, usable.name)
+    insertions.set(component.id, component.start + setupInsertionOffset(ast, slice))
   }
 
-  const hasLocalTBinding = allNames.has('t') && !reusable.has('t')
   const bindings = new Map<string, string>()
   const edits: TextEdit[] = []
-  const usedNames = new Set([...allNames, ...reusable])
   for (const component of setupComponents.values()) {
     if (!component) continue
     // Prefer an existing translation binding, including aliases such as
     // `const { t: tr } = useI18n()`, before creating a second hook call.
-    const existingBinding = [...reusable][0]
-    const binding = existingBinding ?? (hasLocalTBinding ? uniqueName(usedNames) : 't')
+    const existing = reusable.get(component.id)
+    const binding = existing ?? (allNames.has('t') ? uniqueName(allNames) : 't')
     bindings.set(component.id, binding)
-    const insertion = firstCodeOffset(content, component.start)
-    const needsTranslationHook = !reusable.has(binding)
-    const importEdit =
-      hasUseI18nImport || !needsTranslationHook ? '' : "import { useI18n } from 'vue-i18n'"
-    const hookEdit = needsTranslationHook
-      ? binding === 't'
-        ? `const { t } = ${hookCallee}()`
-        : `const { t: ${binding} } = ${hookCallee}()`
-      : ''
-    const replacement = [importEdit, hookEdit].filter(Boolean).join('\n')
-    if (replacement) {
-      edits.push({
-        range: { start: insertion, end: insertion },
-        replacement: `${replacement}\n`,
-        kind: 'import',
-        groupId: component.id,
-      })
-    }
-    reusable.add(binding)
-    usedNames.add(binding)
+    if (existing) continue
+    allNames.add(binding)
+    const insertion = insertions.get(component.id)!
+    const importLine = hasUseI18nImport ? '' : "import { useI18n } from 'vue-i18n'\n"
+    const pattern = binding === 't' ? '{ t }' : `{ t: ${binding} }`
+    const afterImport = /\S[^\S\n]*$/u.test(content.slice(component.start, insertion))
+    // Without a semicolon, a following `(` or `[` would continue the hook call.
+    const terminator = /^\s*[([`+-]/u.test(content.slice(insertion)) ? ';' : ''
+    const code = `${importLine}const ${pattern} = ${hookCallee}()${terminator}`
+    edits.push({
+      range: { start: insertion, end: insertion },
+      replacement: afterImport ? `\n${code}` : `${code}\n`,
+      kind: 'import',
+      groupId: component.id,
+    })
   }
 
   return { bindings, edits }
 }
 
-function firstCodeOffset(content: string, blockStart: number): number {
-  const whitespace = content.slice(blockStart).match(/^\s*/u)?.[0].length ?? 0
-  return blockStart + whitespace
+/** Only a top-level declaration is visible to the whole `<script setup>` block. */
+function addExisting(
+  path: NodePath<t.VariableDeclarator>,
+  identifier: t.Identifier,
+  existing: ExistingBinding[],
+): void {
+  if (!path.parentPath.parentPath?.isProgram()) return
+  existing.push({ name: identifier.name, identifier, declaredUntil: path.node.end ?? Infinity })
+}
+
+/** End of the leading import run, or the first code character without imports. */
+function setupInsertionOffset(ast: t.File, slice: string): number {
+  let offset = /^\s*/u.exec(slice)![0].length
+  for (const statement of ast.program.body) {
+    if (!t.isImportDeclaration(statement)) break
+    offset = statement.end ?? offset
+  }
+  return offset
 }
 
 function collectVuePatternNames(pattern: t.Node, names: Set<string>): void {

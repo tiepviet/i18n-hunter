@@ -39,7 +39,7 @@ try {
   run(['scan', '--format', 'xml'], 1)
   run(['scan', '--filename', 'report', '--format', 'json'])
   const report = join(project, 'i18n-reports/report.json')
-  run(['apply', '--report', report])
+  run(['apply', '--report', report, '--experimental-react'])
   if (!readFileSync(join(project, 'src/App.tsx'), 'utf8').includes("t('"))
     throw new Error('Apply did not transform source')
   run(['sync', '--report', report])

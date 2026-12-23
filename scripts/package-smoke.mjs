@@ -101,7 +101,13 @@ try {
   )
   command(
     process.execPath,
-    [reactCli, 'apply', '--report', join(consumer, 'i18n-reports/react-report.json')],
+    [
+      reactCli,
+      'apply',
+      '--experimental-react',
+      '--report',
+      join(consumer, 'i18n-reports/react-report.json'),
+    ],
     consumer,
   )
 
