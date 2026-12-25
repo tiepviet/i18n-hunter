@@ -1,14 +1,17 @@
 import { relative, resolve } from 'node:path'
 import { applyReport, cleanTransactions, rollbackTransactions } from './applier.js'
-import { generateCatalogFromFile } from './catalog.js'
+import { generateCatalog, generateCatalogFromFile } from './catalog.js'
 import { loadScannerConfigFile } from './config.js'
 import { parseCliArgs, type ParsedCliArgs } from './cli-args.js'
 import { HunterError, safeMessage } from './errors.js'
-import { assertPathHasNoSymlinks } from './path-policy.js'
+import { readTextFileBounded } from './bounded-read.js'
+import { sourceMessage } from './messages.js'
+import { assertPathHasNoSymlinks, canonicalizeRoot, resolveContainedPath } from './path-policy.js'
 import { exportReport, generateSummary } from './report-formatter.js'
 import { reviewReportFile } from './review.js'
 import { scanForHardcodedStrings } from './scanner.js'
 import { syncReportMd } from './sync-report.js'
+import type { ExtractionReport } from './types.js'
 import { packageVersion } from './version.js'
 
 export interface CliIo {
@@ -87,7 +90,9 @@ Usage:
 
 Usage:
   i18n-hunter catalog --report <report.json> [--base <dir>] [--output <file>] [--locale <en>]`,
-  migrate: `i18n-hunter migrate — Scan, apply supported findings, extend the locale catalog
+  migrate: `i18n-hunter migrate — Scan, apply supported findings, and add keys with their source text to the locale file
+
+--locale is the language your source text is written in.
 
 Usage:
   i18n-hunter migrate [--base <dir>] [--path <path>] [--exclude <a,b>] [--locale <en>] [--dry-run]
@@ -298,10 +303,20 @@ async function runMigrate(
       ...fileConfig,
       ...(args.scanPaths ? { scanPaths: args.scanPaths } : {}),
       excludePatterns: excludes,
+      includeValues: true,
+      readableKeys: fileConfig.readableKeys ?? true,
       ...(io.interrupted ? { interrupted: io.interrupted } : {}),
     },
     basePath,
   )
+  // Read source text before apply rewrites the files.
+  const messages = collectMessages(report, basePath)
+  if (fileConfig.includeValues !== true) {
+    for (const finding of report.findings) {
+      delete finding.hardcodedString
+      delete finding.valueSha256
+    }
+  }
   const [reportPath] = exportReport(report, {
     outputDir,
     filename: 'migrate-report',
@@ -323,8 +338,9 @@ async function runMigrate(
   )
   io.stdout(`Report: ${reportPath}\n`)
   if (!args.dryRun) {
-    const catalog = generateCatalogFromFile(reportPath, {
+    const catalog = generateCatalog(report, {
       basePath,
+      messages,
       ...(args.locale ? { locale: args.locale } : {}),
     })
     io.stdout(
@@ -332,6 +348,8 @@ async function runMigrate(
     )
     for (const collision of catalog.collisions)
       io.stderr(`[WARNING] E_CATALOG_COLLISION: ${collision}\n`)
+    for (const key of catalog.differing)
+      io.stderr(`[WARNING] E_CATALOG_COLLISION: ${key} keeps its existing, different text\n`)
   }
   for (const diagnostic of [...report.diagnostics, ...apply.diagnostics]) {
     io.stderr(`[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}: ${diagnostic.message}\n`)
@@ -346,6 +364,25 @@ async function runMigrate(
       diagnostic.severity === 'error' && diagnostic.code !== 'E_UNSUPPORTED_TRANSFORM',
   )
   return blocking.length > 0 ? 2 : 0
+}
+
+function collectMessages(report: ExtractionReport, basePath: string): Map<string, string> {
+  const root = canonicalizeRoot(basePath)
+  const sources = new Map<string, string>()
+  const messages = new Map<string, string>()
+  for (const finding of report.findings) {
+    let content = sources.get(finding.filePath)
+    if (content === undefined) {
+      content = readTextFileBounded(
+        resolveContainedPath(root, finding.filePath).path,
+        report.scan.limits.maxFileBytes,
+      )
+      sources.set(finding.filePath, content)
+    }
+    const message = sourceMessage(finding, content)
+    if (message !== undefined) messages.set(finding.suggestedKey, message)
+  }
+  return messages
 }
 
 async function runRollback(

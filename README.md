@@ -15,7 +15,7 @@ The tool deliberately fails closed when it cannot prove that a source path, key,
 
 - Vue SFC and React/JSX AST extraction with exact UTF-16 source ranges
 - Existing i18n calls and technical strings are excluded
-- Unicode-safe, collision-resistant keys; opaque by default
+- Collision-resistant keys; readable in `migrate`, opaque by default in `scan` reports
 - Canonical JSON reports; Markdown is derived from the same findings
 - Source values are redacted by default
 - Framework-aware `useI18n` / `useTranslation` injection for supported components
@@ -37,7 +37,7 @@ React parsing works without additional packages. Vue scanning requires the optio
 npm install --save-dev @vue/compiler-sfc @vue/compiler-dom
 ```
 
-The target project must already use `vue-i18n` or `react-i18next` if the generated code should run. Source transformation and locale-catalog extension are separate, opt-in steps; generated catalog values are empty placeholders and translations are never inferred.
+The target project must already use `vue-i18n` or `react-i18next` if the generated code should run. Source transformation and locale-catalog extension are separate, opt-in steps. `migrate` fills the catalog with your source text; `catalog` writes empty placeholders. Translations are never inferred.
 
 ## Workflow
 
@@ -159,6 +159,12 @@ i18n-hunter migrate [--base <dir>] [--path <path>] [--exclude <a,b>] [--locale <
 ```
 
 One-step scan → partial apply → catalog. Intended for a first mechanical pass; review the resulting report and catalog before committing.
+
+Keys are readable (`src.btn.save_changes`) and the catalog is filled with the source text, in the message syntax of `react-i18next` or `vue-i18n`. `--locale` is the language your source text is written in. Load the catalog in your i18n setup, or the app shows keys instead of text.
+
+- Text without Latin letters or digits, such as Japanese, still gets a hashed key.
+- The report leaves out source values, but readable keys reveal part of the text. Set `"readableKeys": false` in the config file for opaque keys.
+- If the catalog already holds different text under a key, that text is kept and a warning names the key.
 
 ### `rollback`
 

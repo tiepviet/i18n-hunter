@@ -50,7 +50,7 @@ Reports are strict runtime-validated JSON. Unknown fields, invalid hashes, dupli
 }
 ```
 
-`hardcodedString` and `valueSha256` are omitted in redacted reports, and suggested keys are opaque random identifiers unless the report was produced with `--readable-keys`. The exact source range and file/slice hashes remain sufficient for safe apply without publishing a value-derived digest.
+`hardcodedString` and `valueSha256` are omitted in redacted reports, and suggested keys are opaque random identifiers unless the report was produced with `--readable-keys` or by `migrate`. The exact source range and file/slice hashes remain sufficient for safe apply without publishing a value-derived digest.
 
 ## Editable fields
 

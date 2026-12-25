@@ -11,13 +11,18 @@ export interface CatalogOptions {
   basePath: string
   outputPath?: string
   locale?: string
+  /** Source text by suggested key. Keys without an entry get an empty placeholder. */
+  messages?: ReadonlyMap<string, string>
 }
 
 export interface CatalogResult {
   path: string
   added: number
   preserved: number
+  /** Keys not written because an existing text value sits on their path. */
   collisions: string[]
+  /** Preserved keys whose existing value differs from the source text. */
+  differing: string[]
   total: number
 }
 
@@ -65,6 +70,8 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
   )
 
   const collisions: string[] = []
+  const differing: string[] = []
+  const addedKeys = new Set<string>()
   let added = 0
   let preserved = 0
   for (const finding of parsed.findings) {
@@ -75,23 +82,25 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
     )
       continue
     const key = finding.suggestedKey
+    const message = options.messages?.get(key)
     const parts = key.split('.')
     const current = lookup(existing, parts)
     if (current !== undefined && !isRecord(current)) {
+      if (message !== undefined && !addedKeys.has(key) && current !== message) differing.push(key)
       preserved += 1
       continue
     }
-    // Empty string is a deliberate placeholder: translations are never inferred.
-    if (current !== undefined || !insert(existing, flatStyle ? [key] : parts, '')) {
+    if (current !== undefined || !insert(existing, flatStyle ? [key] : parts, message ?? '')) {
       collisions.push(key)
       continue
     }
+    addedKeys.add(key)
     added += 1
   }
 
   atomicWriteFile(path, `${JSON.stringify(existing, null, 2)}\n`, 0o644)
 
-  return { path, added, preserved, collisions, total: countLeaves(existing) }
+  return { path, added, preserved, collisions, differing, total: countLeaves(existing) }
 }
 
 export function generateCatalogFromFile(

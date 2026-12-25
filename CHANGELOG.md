@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- `migrate` now writes readable keys and fills the catalog with the source text instead of empty strings. Set `"readableKeys": false` in the config file to keep opaque keys.
+- `migrate` warns when the catalog already holds different text under a key.
+
 ### Fixed
 
+- Template literals in Vue now generate `t('key', [name])`. The previous `{ 0: name }` form rendered blank in `vue-i18n`.
 - Comparison operands, member keys, conditions, class templates, notification options, and arguments of unknown functions are no longer translated. Ambiguous returned strings and `useState` arguments are reported instead.
 - Existing translation calls in JSX attributes are no longer wrapped a second time, and Vue `v-pre` subtrees are left alone.
 - Generated code never calls `t` where it is shadowed, not yet declared, or out of scope (parameter defaults, Vue compiler macros, async React components).

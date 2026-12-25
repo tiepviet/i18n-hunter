@@ -31,7 +31,7 @@ async function migrate(file: string, content: string): Promise<string> {
   const result = await run(['migrate', ...flags], project.root)
   expect(result.err).not.toContain('[i18n-hunter]')
   expect(result.code).toBe(0)
-  return project.read(file).replace(/src_\w+(?:\.\w+)+/gu, 'KEY')
+  return project.read(file).replace(/src[_.]\w+(?:\.\w+)+/gu, 'KEY')
 }
 
 const vueValues = async (source: string): Promise<string[]> =>
@@ -314,7 +314,7 @@ describe('React transforms are opt-in', () => {
     expect(result.err).toContain('--experimental-react')
     expect(project.read('src/A.vue')).toContain('$t(')
     expect(project.read('src/B.tsx')).toBe(react)
-    expect(project.read('locales/en.json')).not.toContain('src_B')
+    expect(project.read('locales/en.json')).not.toContain('React text')
   })
 
   it('refuses a strict React apply without the flag', async () => {
