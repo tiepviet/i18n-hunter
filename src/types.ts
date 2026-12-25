@@ -5,9 +5,6 @@ export type FindingCategory = (typeof findingCategories)[number]
 export const transformKinds = [
   'vue-template-text',
   'vue-template-attribute',
-  'react-jsx-text',
-  'react-jsx-attribute',
-  'react-expression-string',
   'script-string',
   'script-template',
 ] as const
@@ -29,10 +26,7 @@ export interface ComponentContext {
   start: number
   end: number
   bodyStart: number
-  expressionBody?: boolean
-  expressionStart?: number
-  expressionEnd?: number
-  kind: 'react-function' | 'vue-script-setup' | 'vue-options'
+  kind: 'vue-script-setup' | 'vue-options'
 }
 
 export interface Diagnostic {

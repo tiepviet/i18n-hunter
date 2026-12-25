@@ -1,14 +1,15 @@
 {
   "name": "i18n-hunter",
   "version": "0.2.0",
-  "description": "Hunt down every hardcoded string in your Vue/React project and automate your i18n workflow.",
+  "description": "Find hardcoded strings in Vue apps, replace them with vue-i18n calls, and roll back if needed.",
   "keywords": [
     "i18n",
     "scanner",
     "hunter",
     "extract",
     "vue",
-    "react",
+    "vue-i18n",
+    "codemod",
     "localization",
     "automation",
     "detect",

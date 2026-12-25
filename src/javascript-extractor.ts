@@ -6,12 +6,10 @@ import {
   categoryForContext,
   isTechnicalCalleeName,
   isTechnicalValue,
-  isUserFacingAttribute,
   isUserFacingVariable,
   isTranslationCalleeName,
   isVisibleText,
   looksLikeProse,
-  normalizeAttributeName,
   notificationCallees,
   notificationHooks,
   notificationImports,
@@ -22,7 +20,8 @@ import {
   translationHookNames,
   translationModules,
 } from './i18n-taxonomy.js'
-import { createSourceIndex, positionAt, trimRange, type SourceIndex } from './source-range.js'
+import { isTypeScriptSourcePath } from './path-policy.js'
+import { createSourceIndex, positionAt, type SourceIndex } from './source-range.js'
 import type {
   ComponentContext,
   Diagnostic,
@@ -39,10 +38,23 @@ export interface JavaScriptExtractionOptions {
   filePath: string
   startOffset?: number
   typescript?: boolean
+  /** Accept JSX syntax (`<script lang="tsx">`, render functions in `.js`). Its text is not extracted. */
   jsx?: boolean
-  componentMode?: 'react' | 'vue-script-setup' | 'vue-script' | 'none'
+  componentMode?: 'vue-script-setup' | 'vue-script'
   componentName?: string
   lineIndex?: SourceIndex
+}
+
+/** Parse a standalone `.ts`/`.js` module. Its findings are reported but never rewritten. */
+export function parseScriptSource(content: string, filePath: string): ParseResult {
+  const typescript = isTypeScriptSourcePath(filePath)
+  return parseJavaScriptSource({
+    content,
+    fullSource: content,
+    filePath,
+    typescript,
+    jsx: !typescript,
+  })
 }
 
 export function parseJavaScriptSource(options: JavaScriptExtractionOptions): ParseResult {
@@ -79,8 +91,6 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
 
   const candidates: ExtractedCandidate[] = []
   const diagnostics: Diagnostic[] = []
-  const componentMap = new Map<t.Node, ComponentContext>()
-  collectReactComponents(ast, startOffset, componentMap, extractionOptions.content)
   const translationBindings = detectTranslationBindings(ast)
   const notificationBindings = detectNotificationBindings(ast)
   const vueComponent = createVueComponentContext(
@@ -90,17 +100,11 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
   )
 
   traverse(ast, {
-    JSXText(path) {
-      const candidate = createJsxTextCandidate(path, extractionOptions, startOffset, componentMap)
-      if (candidate) candidates.push(candidate)
-    },
-
     StringLiteral(path) {
       const candidate = createStringLiteralCandidate(
         path,
         extractionOptions,
         startOffset,
-        componentMap,
         vueComponent,
         translationBindings,
         notificationBindings,
@@ -114,7 +118,6 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         path,
         extractionOptions,
         startOffset,
-        componentMap,
         vueComponent,
         translationBindings,
         notificationBindings,
@@ -157,7 +160,6 @@ function createStringLiteralCandidate(
   path: NodePath<t.StringLiteral>,
   options: JavaScriptExtractionOptions,
   startOffset: number,
-  componentMap: Map<t.Node, ComponentContext>,
   vueComponent: ComponentContext | undefined,
   translationBindings: Set<string>,
   notificationBindings: Set<string>,
@@ -180,15 +182,13 @@ function createStringLiteralCandidate(
 
   const nearestCall = collectAncestorCalls(path)[0]
   const context =
-    usage.kind === 'attribute' || usage.kind === 'notification' || usage.kind === 'variable'
+    usage.kind === 'notification' || usage.kind === 'variable'
       ? `${usage.kind}:${usage.name}`
       : usage.kind === 'reactive'
         ? `variable:${usage.name}`
-        : usage.kind === 'jsx'
-          ? 'jsx-expression'
-          : nearestCall
-            ? `call:${calleeName(nearestCall.node.callee).toLowerCase()}`
-            : 'script'
+        : nearestCall
+          ? `call:${calleeName(nearestCall.node.callee).toLowerCase()}`
+          : 'script'
   const notification = usage.kind === 'notification' ? usage.name : undefined
 
   return createCandidate({
@@ -198,15 +198,10 @@ function createStringLiteralCandidate(
     options,
     startOffset,
     context,
-    category: usage.kind === 'attribute' ? 'label' : categoryForContext(context, node.value),
-    transform:
-      usage.kind === 'attribute'
-        ? 'react-jsx-attribute'
-        : usage.kind === 'jsx'
-          ? 'react-expression-string'
-          : 'script-string',
-    component: findComponent(path, startOffset, componentMap, vueComponent),
-    isNotification: usage.kind === 'attribute' ? undefined : Boolean(notification),
+    category: categoryForContext(context, node.value),
+    transform: 'script-string',
+    component: isInsideVueMacro(path) ? undefined : vueComponent,
+    isNotification: Boolean(notification),
     notificationType: notification,
   })
 }
@@ -215,7 +210,6 @@ function createTemplateLiteralCandidate(
   path: NodePath<t.TemplateLiteral>,
   options: JavaScriptExtractionOptions,
   startOffset: number,
-  componentMap: Map<t.Node, ComponentContext>,
   vueComponent: ComponentContext | undefined,
   translationBindings: Set<string>,
   notificationBindings: Set<string>,
@@ -246,9 +240,7 @@ function createTemplateLiteralCandidate(
       ? `${usage.kind}:${usage.name.toLowerCase()}`
       : usage.kind === 'reactive'
         ? `variable:${usage.name.toLowerCase()}`
-        : usage.kind === 'jsx' || usage.kind === 'attribute'
-          ? 'jsx-expression'
-          : 'script-template'
+        : 'script-template'
 
   return createCandidate({
     node,
@@ -259,17 +251,16 @@ function createTemplateLiteralCandidate(
     context,
     category: notification ? 'notification' : categoryForContext(context, value),
     transform: node.expressions.length === 0 ? 'script-string' : 'script-template',
-    component: findComponent(path, startOffset, componentMap, vueComponent),
+    component: isInsideVueMacro(path) ? undefined : vueComponent,
     isNotification: Boolean(notification),
     notificationType: notification,
   })
 }
 
 type StringUsage =
-  | { kind: 'attribute' | 'variable'; name: string }
-  | { kind: 'reactive'; name: string }
+  | { kind: 'variable' | 'reactive'; name: string }
   | { kind: 'notification'; name: NotificationType; argument: boolean }
-  | { kind: 'jsx' | 'return' | 'state' }
+  | { kind: 'return' }
 
 /**
  * Child nodes whose value becomes the value of `node`. Every other position
@@ -302,13 +293,6 @@ function classifyUsage(
     root = root.parentPath
   const parent = root.parentPath
 
-  const container = parent?.isJSXExpressionContainer() ? parent.parentPath : parent
-  if (container?.isJSXAttribute()) {
-    if (!t.isJSXIdentifier(container.node.name)) return undefined
-    const name = normalizeAttributeName(container.node.name.name)
-    return isUserFacingAttribute(name) ? { kind: 'attribute', name } : undefined
-  }
-
   const calls = collectAncestorCalls(path)
   // Walk all ancestors: `console.log(foo('hello'))` is technical via the outer
   // call even though the nearest callee is `foo`. Technical wins over
@@ -332,12 +316,8 @@ function classifyUsage(
       return { kind: 'notification', name: notification, argument: false }
   }
 
-  const enclosingJsx = path.findParent((item) => item.isJSXAttribute() || item.isJSXElement())
-  if (enclosingJsx?.isJSXAttribute()) return undefined
-
   const variable = userFacingVariableFromPath(path)
   if (variable) return { kind: 'variable', name: variable }
-  if (parent?.isJSXExpressionContainer()) return { kind: 'jsx' }
   const reactive = reactiveTextTarget(root)
   if (reactive) {
     const isText = !t.isStringLiteral(path.node) || looksLikeProse(path.node.value)
@@ -345,16 +325,12 @@ function classifyUsage(
       ? { kind: 'reactive', name: reactive }
       : undefined
   }
-  if (path.parentPath?.isCallExpression()) {
-    const callee = calleeName(path.parentPath.node.callee)
-    if (callee === 'useState' || callee.endsWith('.useState')) return { kind: 'state' }
-  }
   return isReturnString(path) ? { kind: 'return' } : undefined
 }
 
 function isAmbiguous(usage: StringUsage, value: string): boolean {
   if (usage.kind === 'reactive') return !isUserFacingVariable(usage.name) || !looksLikeProse(value)
-  if (usage.kind === 'return' || usage.kind === 'state') return !looksLikeProse(value)
+  if (usage.kind === 'return') return !looksLikeProse(value)
   // `notify('success', 'Saved')`: a bare lowercase token is an option, not text.
   return usage.kind === 'notification' && usage.argument && /^[a-z][\w-]*$/u.test(value.trim())
 }
@@ -375,42 +351,6 @@ function ambiguousDiagnostic(
     lineNumber: position.line,
     columnNumber: position.column,
   }
-}
-
-function createJsxTextCandidate(
-  path: NodePath<t.JSXText>,
-  options: JavaScriptExtractionOptions,
-  startOffset: number,
-  componentMap: Map<t.Node, ComponentContext>,
-): ExtractedCandidate | undefined {
-  const node = path.node
-  if (typeof node.start !== 'number' || typeof node.end !== 'number') return undefined
-  // Babel decodes entities in `node.value` (`&amp;` → `&`) while the raw slice
-  // keeps the encoded source. Trim/range must use the raw slice so
-  // `content.slice(range.start, range.end) === raw`; only `value` is decoded.
-  const value = node.value.trim()
-  if (!isVisibleText(value) || isTechnicalValue(value)) return undefined
-
-  const trimmed = trimRange(options.content.slice(node.start, node.end))
-  if (!trimmed) return undefined
-  const jsxElement = path.findParent((parent) => parent.isJSXElement())
-  const tag = jsxElement?.isJSXElement() ? jsxTagName(jsxElement.node.openingElement) : null
-  const context = tag ? `tag:${tag.toLowerCase()}` : 'jsx-text'
-
-  return createCandidate({
-    node: {
-      start: startOffset + node.start + trimmed.leading,
-      end: startOffset + node.start + trimmed.leading + trimmed.value.length,
-    } as t.Node,
-    value,
-    raw: trimmed.value,
-    options,
-    startOffset: 0,
-    context,
-    category: categoryForContext(context, value),
-    transform: 'react-jsx-text',
-    component: findComponent(path, startOffset, componentMap),
-  })
 }
 
 function createCandidate(input: {
@@ -460,191 +400,6 @@ function createCandidate(input: {
   }
 }
 
-function collectReactComponents(
-  ast: t.File,
-  startOffset: number,
-  componentMap: Map<t.Node, ComponentContext>,
-  content: string,
-): void {
-  const jsxFunctions = new Set<t.Node>()
-  const markNearestFunction = (path: NodePath): void => {
-    let current: NodePath | null = path.parentPath
-    while (current && !current.isFunction()) current = current.parentPath
-    if (current?.isFunction()) jsxFunctions.add(current.node)
-  }
-  traverse(ast, {
-    JSXElement: markNearestFunction,
-    JSXFragment: markNearestFunction,
-  })
-
-  const register = (node: t.Function, name: string) => {
-    if (
-      !jsxFunctions.has(node) ||
-      !/^[A-Z]/.test(name) ||
-      typeof node.start !== 'number' ||
-      typeof node.end !== 'number'
-    )
-      return
-    const isBlock = t.isBlockStatement(node.body)
-    const isExpressionBody = t.isArrowFunctionExpression(node) && !isBlock
-    if (!isBlock && !isExpressionBody) return
-    const bodyStart = node.body.start ?? node.start
-    const parenthesizedStart = node.body.extra?.parenStart
-    const expressionStart =
-      isExpressionBody && typeof parenthesizedStart === 'number' ? parenthesizedStart : bodyStart
-    const expressionEnd =
-      isExpressionBody && typeof parenthesizedStart === 'number'
-        ? (findClosingParenEnd(content, parenthesizedStart) ?? node.body.end ?? node.end)
-        : (node.body.end ?? node.end)
-    const context: ComponentContext = {
-      id: `react-${name}-${startOffset + node.start}`,
-      name,
-      start: startOffset + node.start,
-      end: startOffset + node.end,
-      bodyStart: startOffset + (isBlock ? bodyStart + 1 : bodyStart),
-      expressionBody: isExpressionBody,
-      expressionStart: isExpressionBody ? startOffset + expressionStart : undefined,
-      expressionEnd: isExpressionBody ? startOffset + expressionEnd : undefined,
-      kind: 'react-function',
-    }
-    componentMap.set(node, context)
-  }
-
-  const registerWrapper = (init: t.CallExpression, name: string) => {
-    const callee = t.isIdentifier(init.callee)
-      ? init.callee.name
-      : t.isMemberExpression(init.callee) && t.isIdentifier(init.callee.property)
-        ? init.callee.property.name
-        : ''
-    if (callee === 'memo' || callee === 'forwardRef' || callee === 'observer') {
-      const first = init.arguments[0]
-      if (t.isArrowFunctionExpression(first) || t.isFunctionExpression(first)) {
-        register(first, name)
-      }
-    }
-  }
-
-  traverse(ast, {
-    FunctionDeclaration(path) {
-      if (path.node.id) register(path.node, path.node.id.name)
-    },
-    VariableDeclarator(path) {
-      const { id, init } = path.node
-      if (!t.isIdentifier(id) || !init) return
-      if (t.isArrowFunctionExpression(init) || t.isFunctionExpression(init)) {
-        register(init, id.name)
-        return
-      }
-      // `memo(() => <div/>)`, `forwardRef((props) => <div/>)`, `memo(function Card(){})`.
-      if (t.isCallExpression(init)) registerWrapper(init, id.name)
-    },
-    ExportNamedDeclaration(path) {
-      const declaration = path.node.declaration
-      if (t.isFunctionDeclaration(declaration) && declaration.id) {
-        register(declaration, declaration.id.name)
-      } else if (t.isVariableDeclaration(declaration)) {
-        for (const declarator of declaration.declarations) {
-          if (!t.isIdentifier(declarator.id) || !declarator.init) continue
-          if (
-            t.isArrowFunctionExpression(declarator.init) ||
-            t.isFunctionExpression(declarator.init)
-          ) {
-            register(declarator.init, declarator.id.name)
-          } else if (t.isCallExpression(declarator.init)) {
-            registerWrapper(declarator.init, declarator.id.name)
-          }
-        }
-      }
-    },
-    ExportDefaultDeclaration(path) {
-      const declaration = path.node.declaration
-      if (t.isFunctionDeclaration(declaration)) {
-        register(declaration, declaration.id?.name ?? 'Default')
-      } else if (t.isArrowFunctionExpression(declaration) || t.isFunctionExpression(declaration)) {
-        register(declaration, 'Default')
-      }
-    },
-  })
-}
-
-function findClosingParenEnd(content: string, start: number): number | undefined {
-  if (content[start] !== '(') return undefined
-  let depth = 0
-  let quote: '"' | "'" | '`' | undefined
-  let templateDepth = 0
-  let regex = false
-  let lineComment = false
-  let blockComment = false
-  for (let index = start; index < content.length; index += 1) {
-    const character = content[index]
-    const next = content[index + 1]
-    if (lineComment) {
-      if (character === '\n') lineComment = false
-      continue
-    }
-    if (blockComment) {
-      if (character === '*' && next === '/') {
-        blockComment = false
-        index += 1
-      }
-      continue
-    }
-    if (regex) {
-      if (character === '\\') index += 1
-      else if (character === '/') regex = false
-      continue
-    }
-    if (quote) {
-      if (character === '\\') {
-        index += 1
-        continue
-      }
-      // Inside a template literal, `${` enters an expression where parens count again.
-      if (quote === '`' && character === '$' && next === '{') {
-        templateDepth += 1
-        quote = undefined
-        index += 1
-        continue
-      }
-      if (character === quote) quote = undefined
-      continue
-    }
-    if (templateDepth > 0 && character === '}') {
-      templateDepth -= 1
-      quote = '`'
-      continue
-    }
-    if (character === '/' && next === '/') {
-      lineComment = true
-      index += 1
-      continue
-    }
-    if (character === '/' && next === '*') {
-      blockComment = true
-      index += 1
-      continue
-    }
-    if (character === '/' && next !== '/' && next !== '*') {
-      // Heuristic regex start: preceded by `(`, `=`, `:`, `,`, `!`, `&`, `|`, `?`, `{`, `;` or start.
-      const prev = content.slice(0, index).trimEnd().slice(-1)
-      if (prev === '' || ' (=:,!&|?{;['.includes(prev)) {
-        regex = true
-        continue
-      }
-    }
-    if (character === '"' || character === "'" || character === '`') {
-      quote = character
-      continue
-    }
-    if (character === '(') depth += 1
-    if (character === ')') {
-      depth -= 1
-      if (depth === 0) return index + 1
-    }
-  }
-  return undefined
-}
-
 function createVueComponentContext(
   options: JavaScriptExtractionOptions,
   startOffset: number,
@@ -661,27 +416,6 @@ function createVueComponentContext(
     bodyStart: startOffset,
     kind: options.componentMode === 'vue-script-setup' ? 'vue-script-setup' : 'vue-options',
   }
-}
-
-function findComponent(
-  path: NodePath,
-  startOffset: number,
-  componentMap: Map<t.Node, ComponentContext>,
-  fallback?: ComponentContext,
-): ComponentContext | undefined {
-  const start = startOffset + (path.node.start ?? 0)
-  let current: NodePath | null = path
-  while (current) {
-    const component = componentMap.get(current.node)
-    if (component) {
-      // A hook declared in the body is not in scope for parameter defaults, and
-      // async (server) components cannot call hooks at all.
-      const canUseHook = start >= component.bodyStart && !(current.node as t.Function).async
-      return canUseHook ? component : undefined
-    }
-    current = current.parentPath
-  }
-  return isInsideVueMacro(path) ? undefined : fallback
 }
 
 const vueMacros = new Set([
@@ -898,14 +632,6 @@ function isReturnString(path: NodePath<t.Node>): boolean {
   // evidence the value is user-facing; the object key determines that.
   if (parent?.isReturnStatement()) return parent.node.argument === path.node
   return false
-}
-
-function jsxTagName(element: t.JSXOpeningElement): string {
-  if (t.isJSXIdentifier(element.name)) return element.name.name
-  if (t.isJSXMemberExpression(element.name)) {
-    return `${jsxTagName({ ...element, name: element.name.object } as t.JSXOpeningElement)}.${element.name.property.name}`
-  }
-  return 'Unknown'
 }
 
 export function calleeName(callee: t.Expression | t.V8IntrinsicIdentifier): string {

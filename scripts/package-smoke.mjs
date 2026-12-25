@@ -59,7 +59,7 @@ try {
 
   const packageRoot = join(consumer, 'node_modules/i18n-hunter')
   if (existsSync(join(consumer, 'node_modules/@vue/compiler-sfc'))) {
-    throw new Error('React-only install unexpectedly installed optional Vue peers')
+    throw new Error('Install unexpectedly pulled in the optional Vue peers')
   }
   command(
     process.execPath,
@@ -92,22 +92,11 @@ try {
     consumer,
   )
 
-  write(consumer, 'src/App.tsx', 'export const App = () => <div>React package smoke</div>')
-  const reactCli = join(packageRoot, 'dist/cli.js')
+  write(consumer, 'src/labels.ts', "export const label = '/not/text'\n")
+  const installedCli = join(packageRoot, 'dist/cli.js')
   command(
     process.execPath,
-    [reactCli, 'scan', '--filename', 'react-report', '--format', 'json'],
-    consumer,
-  )
-  command(
-    process.execPath,
-    [
-      reactCli,
-      'apply',
-      '--experimental-react',
-      '--report',
-      join(consumer, 'i18n-reports/react-report.json'),
-    ],
+    [installedCli, 'scan', '--filename', 'script-report', '--format', 'json'],
     consumer,
   )
 
@@ -119,12 +108,21 @@ try {
   write(consumer, 'src/Card.vue', '<template><button>Vue package smoke</button></template>')
   command(
     process.execPath,
-    [reactCli, 'scan', '--path', 'src/Card.vue', '--filename', 'vue-report', '--format', 'json'],
+    [
+      installedCli,
+      'scan',
+      '--path',
+      'src/Card.vue',
+      '--filename',
+      'vue-report',
+      '--format',
+      'json',
+    ],
     consumer,
   )
   command(
     process.execPath,
-    [reactCli, 'apply', '--report', join(consumer, 'i18n-reports/vue-report.json')],
+    [installedCli, 'apply', '--report', join(consumer, 'i18n-reports/vue-report.json')],
     consumer,
   )
   if (!readFileSync(join(consumer, 'src/Card.vue'), 'utf8').includes('$t(')) {

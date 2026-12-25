@@ -8,10 +8,9 @@ function extract(code: string) {
   return parseJavaScriptSource({
     content: code,
     fullSource: code,
-    filePath: 'src/App.tsx',
+    filePath: 'src/App.vue',
     typescript: true,
-    jsx: true,
-    componentMode: 'react',
+    componentMode: 'vue-script-setup',
   })
 }
 
@@ -29,16 +28,14 @@ describe('H2 entity range', () => {
     expect(hashText(slice)).not.toBe(hashText(candidate!.value))
   })
 
-  it('react jsx text range covers raw entity while value is decoded', async () => {
-    const { parseReactSource } = await import('../react-parser.js')
-    const code = `export const App = () => <span>Hello &amp; welcome</span>`
-    const result = parseReactSource(code, 'src/App.tsx')
+  it('vue attribute value is decoded while the range covers the raw source', async () => {
+    const code = `<template><img alt="Hello &amp; welcome" /></template>`
+    const result = await parseVueSource(code, 'src/App.vue')
     const candidate = result.candidates.find((c) => c.value === 'Hello & welcome')
     expect(candidate).toBeDefined()
     const slice = code.slice(candidate!.range.start, candidate!.range.end)
     expect(slice).toBe(candidate!.raw)
-    expect(slice).toBe('Hello &amp; welcome')
-    expect(hashText(slice)).toBe(hashText(candidate!.raw))
+    expect(slice).toContain('Hello &amp; welcome')
   })
 })
 
@@ -49,8 +46,8 @@ describe('M4 all-ancestor calls', () => {
   })
 
   it('leaves arguments of an unknown call inside a notification untouched', () => {
-    const result = extract(`toast(foo('hello world here'))\nexport const A = () => <div>Hi</div>`)
-    expect(result.candidates.map((c) => c.value)).toEqual(['Hi'])
+    const result = extract(`toast(foo('hello world here'))\ntoast('Hi there')`)
+    expect(result.candidates.map((c) => c.value)).toEqual(['Hi there'])
   })
 
   it('filters JSON outer technical wrapping notification', () => {
@@ -58,8 +55,8 @@ describe('M4 all-ancestor calls', () => {
     expect(result.candidates.some((c) => c.value === 'hello world here')).toBe(false)
   })
 
-  it('filters console wrapping useState string', () => {
-    const result = extract(`console.log(useState('hello world here'))`)
+  it('filters console wrapping a ref value', () => {
+    const result = extract(`console.log(ref('hello world here'))`)
     expect(result.candidates.some((c) => c.value === 'hello world here')).toBe(false)
   })
 })
@@ -82,9 +79,9 @@ describe('M5 taxonomy', () => {
   })
 
   it('flags alert/message callees as notifications', () => {
-    const a = extract(`alert('hello world here')\nexport const A = () => <div>Hi</div>`)
+    const a = extract(`alert('hello world here')`)
     expect(a.candidates.some((c) => c.value === 'hello world here' && c.isNotification)).toBe(true)
-    const m = extract(`message.success('hello world here')\nexport const A = () => <div>Hi</div>`)
+    const m = extract(`message.success('hello world here')`)
     expect(m.candidates.some((c) => c.value === 'hello world here' && c.isNotification)).toBe(true)
   })
 })

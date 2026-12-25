@@ -1,6 +1,6 @@
 # i18n-hunter
 
-> AST-based hardcoded-string detection and transactional migration of existing Vue apps to `vue-i18n`. React scanning is supported; React transforms are experimental.
+> AST-based hardcoded-string detection and transactional migration of existing Vue apps to `vue-i18n`.
 
 [![npm version](https://img.shields.io/npm/v/i18n-hunter)](https://www.npmjs.com/package/i18n-hunter)
 [![Node](https://img.shields.io/badge/node-%3E%3D20.19-brightgreen)](https://nodejs.org)
@@ -13,14 +13,14 @@ The tool deliberately fails closed when it cannot prove that a source path, key,
 
 ## Features
 
-- Vue SFC and React/JSX AST extraction with exact UTF-16 source ranges
+- Vue SFC and script AST extraction with exact UTF-16 source ranges
 - Existing i18n calls and technical strings are excluded
 - Collision-resistant keys; readable in `migrate`, opaque by default in `scan` reports
 - Canonical JSON reports; Markdown is derived from the same findings
 - Source values are redacted by default
-- Framework-aware `useI18n` / `useTranslation` injection for supported components
+- `useI18n` injection in `<script setup>`, reusing a binding that already exists
 - Pre-apply source hash and slice verification
-- Generated React/Vue source is reparsed or compiled before writing
+- Generated Vue source is compiled before writing
 - Recoverable, locked multi-file transactions with immutable backups
 - Transaction-chain rollback and fail-closed cleanup
 - Strict Node.js 20.19+ package with optional Vue compiler peers
@@ -28,16 +28,10 @@ The tool deliberately fails closed when it cannot prove that a source path, key,
 ## Installation
 
 ```bash
-npm install --save-dev i18n-hunter
+npm install --save-dev i18n-hunter @vue/compiler-sfc @vue/compiler-dom
 ```
 
-React parsing works without additional packages. Vue scanning requires the optional compiler peers:
-
-```bash
-npm install --save-dev @vue/compiler-sfc @vue/compiler-dom
-```
-
-The target project must already use `vue-i18n` or `react-i18next` if the generated code should run. Source transformation and locale-catalog extension are separate, opt-in steps. `migrate` fills the catalog with your source text; `catalog` writes empty placeholders. Translations are never inferred.
+The target project must already use `vue-i18n` if the generated code should run. Source transformation and locale-catalog extension are separate, opt-in steps. `migrate` fills the catalog with your source text; `catalog` writes empty placeholders. Translations are never inferred.
 
 ## Workflow
 
@@ -74,7 +68,7 @@ npx i18n-hunter rollback
 npx i18n-hunter clean --yes
 
 # One-step alternative for a first pass: scan + partial apply + catalog.
-# Vue files only; add --experimental-react to include React/JS/TS sources.
+# Only .vue files are changed.
 npx i18n-hunter migrate
 ```
 
@@ -160,7 +154,7 @@ i18n-hunter migrate [--base <dir>] [--path <path>] [--exclude <a,b>] [--locale <
 
 One-step scan → partial apply → catalog. Intended for a first mechanical pass; review the resulting report and catalog before committing.
 
-Keys are readable (`src.btn.save_changes`) and the catalog is filled with the source text, in the message syntax of `react-i18next` or `vue-i18n`. `--locale` is the language your source text is written in. Load the catalog in your i18n setup, or the app shows keys instead of text.
+Keys are readable (`src.btn.save_changes`) and the catalog is filled with the source text, in `vue-i18n` message syntax. `--locale` is the language your source text is written in. Load the catalog in your i18n setup, or the app shows keys instead of text.
 
 - Text without Latin letters or digits, such as Japanese, still gets a hashed key.
 - The report leaves out source values, but readable keys reveal part of the text. Set `"readableKeys": false` in the config file for opaque keys.
@@ -186,8 +180,6 @@ The state directory is never treated as source: `scan` excludes it and `apply` r
 
 ## Supported transformations
 
-### Vue
-
 - Static and bound user-facing attributes (case-insensitive), including `alt`, `content`, `label`, `placeholder`, `title`, `tooltip`, and `aria-description`, `aria-label`, `aria-placeholder`, `aria-valuetext`. ID-reference attributes such as `aria-describedby` and `aria-labelledby` are intentionally not translated.
 - `v-text` literal expressions and string or template literals in `{{ }}` interpolations and user-facing bindings
 - Sentences with interpolations, as one message: `Hello {{ user.name }}, welcome` becomes `$t('key', [user.name])` with `Hello {0}, welcome` in the catalog. A sentence stays in separate parts when an interpolation holds text of its own, is already translated, or may be a ref inside a plain object (`counter.count` from `useCounter()`), which `$t` cannot unwrap
@@ -196,23 +188,14 @@ The state directory is never treated as source: `scan` excludes it and `apply` r
 - Notifications from Element Plus (`ElMessage`, `ElMessageBox`, `ElNotification`), Ant Design Vue (`message`, `notification`, `Modal`), and Naive UI (`useMessage`, `useDialog`, `useNotification`), including renamed imports
 - Text assigned to user-facing refs and state: `error.value = 'Could not save'`, `state.errorMessage = '…'`, `const title = ref('Order list')`. Other names, and values that may be logic, are reported instead
 - Literals that are arguments of a call inside `{{ }}` (for example `t('…')`) are intentionally not extracted: the only available template transform replaces the literal with `$t(...)`, which would corrupt the existing call. Handle those manually.
+- Text inside JSX in `<script setup lang="tsx">` is not extracted; the other strings in the block are
 - Pug/Jade and external-block templates are rejected with an error diagnostic, not silently misparsed
 
-### React
+Options API script strings and strings in `.ts`/`.js` files are reported as unsupported rather than transformed with an unsafe hook. Strict `apply` lists every unsupported finding (`file:line (transform)`); `apply --allow-partial` transforms the rest. Options API template findings do not require a script binding and are transformable.
 
-- JSX text and user-facing string attributes
-- String literals in JSX expression containers (`<div>{'Hi'}</div>`)
-- String and interpolated template literals in function components
-- Multiple function components in one file, including `export function/const` and `memo`/`forwardRef`/`observer` wrappers (direct and `export const X = memo(…)` forms)
-- Bare `toast('msg')` notifications, `useState('...')` initials, and user-facing parameter/destructuring defaults
-- `use client` directives, shebangs, and license headers are preserved
-- `React.useTranslation()` namespaced hooks are recognized
+Only strings in a rendered position are extracted. Comparison operands, member keys, conditions, and arguments of unknown functions are never translated. Returned strings that may be logic (`'asc'`, `'idle'`) stay unchanged and are listed as informational diagnostics.
 
-Class components, plain utility modules, React render functions outside a component scope, and Vue Options API script strings are reported as unsupported rather than transformed with an unsafe hook. Strict `apply` lists every unsupported finding (`file:line (transform)`); `apply --allow-partial` transforms the rest. Vue Options API template-only findings do not require a script binding and are transformable.
-
-Only strings in a rendered position are extracted. Comparison operands, member keys, conditions, and arguments of unknown functions are never translated. Returned strings and `useState` arguments that may be logic (`'asc'`, `'idle'`) stay unchanged and are listed as informational diagnostics.
-
-React, JS, and TS sources are scanned but transformed only with `--experimental-react`; without it, `apply` refuses reports that contain them (or skips them with `--allow-partial`) and `migrate` ignores those files. Source files must be valid UTF-8.
+`scan` reads `.vue`, `.ts`, and `.js` files (and their `.mts`/`.cts`/`.mjs`/`.cjs` forms). Only `.vue` files are ever rewritten: `apply --allow-partial` skips the rest and `migrate` ignores them. Source files must be valid UTF-8.
 
 Custom component props and variables are recognized by convention (names ending in `-label`, `-title`, `-text`, `-message`, `-description`, `-placeholder`, `-tooltip`, `-hint`, or their camelCase equivalents); ID/reference-like names are excluded. Additional names and i18n modules/hooks can be configured in `i18n-hunter.config.json`.
 

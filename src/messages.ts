@@ -1,32 +1,23 @@
 import { parseExpression } from '@babel/parser'
 import * as t from '@babel/types'
 import { parserPlugins } from './javascript-extractor.js'
-import { isJsxSourcePath, isTypeScriptSourcePath, isVueSourcePath } from './path-policy.js'
 import type { ScanResult } from './types.js'
 
 /**
- * Source text of a finding as a locale message, in the syntax its runtime expects.
+ * Source text of a finding as a `vue-i18n` locale message.
  * Placeholders match the arguments `transform.ts` generates for template literals.
  * Returns undefined when the finding carries no value (redacted report).
  */
 export function sourceMessage(finding: ScanResult, content: string): string | undefined {
-  const isVue = isVueSourcePath(finding.filePath)
-  const literal = isVue ? escapeVueMessage : (text: string) => text
   const raw = content.slice(finding.range.start, finding.range.end)
 
   if (isTemplateLiteralFinding(finding, raw)) {
-    const expression = parseExpression(raw, {
-      plugins: parserPlugins({
-        typescript: isVue || isTypeScriptSourcePath(finding.filePath),
-        jsx: isJsxSourcePath(finding.filePath),
-      }),
-    })
+    const expression = parseExpression(raw, { plugins: parserPlugins({ typescript: true }) })
     if (!t.isTemplateLiteral(expression)) return undefined
     return expression.quasis
       .map((quasi, index) => {
-        const text = literal(quasi.value.cooked ?? quasi.value.raw)
-        if (index === expression.expressions.length) return text
-        return `${text}${isVue ? `{${index}}` : `{{${index}}}`}`
+        const text = escapeMessage(quasi.value.cooked ?? quasi.value.raw)
+        return index === expression.expressions.length ? text : `${text}{${index}}`
       })
       .join('')
   }
@@ -37,14 +28,11 @@ export function sourceMessage(finding: ScanResult, content: string): string | un
     let index = 0
     return value
       .split(mustachePattern)
-      .map((part, position) => (position % 2 === 0 ? literal(part) : `{${index++}}`))
+      .map((part, position) => (position % 2 === 0 ? escapeMessage(part) : `{${index++}}`))
       .join('')
       .replace(/%(?=\{\d)/gu, "{'%'}")
   }
-  // JSX renders wrapped, indented lines as one space. The Vue compiler already condensed its text.
-  return literal(
-    finding.transform === 'react-jsx-text' ? value.replace(/[ \t]*[\r\n]\s*/gu, ' ') : value,
-  )
+  return escapeMessage(value)
 }
 
 /** The same `{{ … }}` tokens the Vue compiler splits text on; one capture group per expression. */
@@ -68,6 +56,6 @@ export function isTemplateLiteralFinding(finding: ScanResult, raw: string): bool
 }
 
 /** vue-i18n reads `{ } @ | \` (and `%{` in v9) as message syntax, so emit them as literals. */
-function escapeVueMessage(text: string): string {
+function escapeMessage(text: string): string {
   return text.replace(/[{}@|\\]|%(?=\{)/gu, (char) => `{'${char === '\\' ? '\\\\' : char}'}`)
 }

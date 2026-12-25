@@ -16,17 +16,20 @@
 - Vue text keeps `&nbsp;` at its edges, line breaks in `<pre>`, and the space that separates it from a neighbouring inline element.
 - `đ` becomes `d` in readable keys (`dang_nhap`, not `ang_nhap`).
 - Template literals in Vue now generate `t('key', [name])`. The previous `{ 0: name }` form rendered blank in `vue-i18n`.
-- Comparison operands, member keys, conditions, class templates, notification options, and arguments of unknown functions are no longer translated. Ambiguous returned strings and `useState` arguments are reported instead.
-- Existing translation calls in JSX attributes are no longer wrapped a second time, and Vue `v-pre` subtrees are left alone.
-- Generated code never calls `t` where it is shadowed, not yet declared, or out of scope (parameter defaults, Vue compiler macros, async React components).
+- Comparison operands, member keys, conditions, class templates, notification options, and arguments of unknown functions are no longer translated. Ambiguous returned strings are reported instead.
+- Vue `v-pre` subtrees are left alone.
+- Generated code never calls `t` where it is shadowed, not yet declared, or out of scope (Vue compiler macros).
 - Bound Vue attributes keep valid quoting (`:title='ok ? "Yes" : "No"'`, `:title="'a = b'"`).
 - `catalog` extends the existing file in place: translation groups, dotted keys, flat catalogs, and empty objects survive, and a key that names an existing group is reported as a collision. `__proto__` keys cannot pollute `Object.prototype`.
 - Files that are not valid UTF-8 are rejected with `E_ENCODING` instead of being rewritten with replacement characters.
+- `<script setup lang="tsx">` blocks that contain JSX no longer make `migrate` fail.
 - More than 1,000 informational diagnostics no longer mark a scan as failed.
 
 ### Breaking
 
-- React/JS/TS transforms require `--experimental-react` (`experimentalReact` in the library API). `scan` is unchanged; `migrate` only reads Vue files by default.
+- The package now supports Vue projects only. `.tsx` and `.jsx` files are no longer scanned, and only `.vue` files are rewritten. `scan` still reports strings in `.ts` and `.js` files; `apply --allow-partial` skips them and `migrate` ignores them.
+- This version cannot restore `.tsx` or `.jsx` files. If an earlier version changed any, use that version to roll back, or delete `.i18n-hunter/` to keep the changes.
+- The library API exports `parseScriptSource()` for standalone scripts. `isJsxSourcePath()` and the parsers for other frameworks were removed.
 
 ## 0.2.0 - 2026-12-03
 
@@ -35,7 +38,7 @@
 - Enforced runtime report and manifest validation.
 - Rejected traversal, symlinks, stale source hashes, invalid keys, and overlapping edits.
 - Added locked, hash-verified, recoverable transaction storage.
-- Added generated React/Vue parse and compile gates.
+- Added generated-source parse and compile gates.
 - Added fresh-AST verification of report structure, redacted reports without value digests, opaque default keys, and strict diagnostic path handling.
 - Added project-owned, symlink-denied state directories, stale-lock recovery, parent-backup validation, idempotent rollback progress, and non-forced cleanup.
 - Hardened npm publication against fork-controlled and stale `workflow_run` events.
@@ -43,17 +46,16 @@
 ### Correctness
 
 - Replaced the custom glob implementation and fixed default discovery.
-- Rewrote Vue scripts and React extraction around exact AST ranges.
+- Rewrote extraction around exact AST ranges.
 - Skipped existing i18n calls and technical values.
-- Added component-aware React and Vue script-setup injection.
+- Added component-aware script-setup injection.
 - Made report findings canonical and fixed Markdown synchronization.
-- Corrected parenthesized concise arrow transforms, aliased i18n hook imports, technical template-literal filtering, and technical/dynamic Vue bound attributes.
+- Corrected aliased i18n hook imports, technical template-literal filtering, and technical/dynamic Vue bound attributes.
 - Fixed edit application to apply every planned edit right-to-left against the original source. Sibling component edits previously corrupted each other's offsets.
-- Added independent binding injection for nested React component scopes.
 - Preserved CRLF line endings in injected code.
 - `clean` now removes a manifest-less transaction residue instead of wedging every state command.
 - Vue interpolations containing existing translation calls are no longer rewritten into nested `$t($t(...))` calls.
-- Technical values (URLs, paths, mailto links) are now excluded from JSX attributes, JSX text nodes, and Vue template text nodes; dotted translation keys are no longer misclassified as technical.
+- Technical values (URLs, paths, mailto links) are now excluded from attributes and template text nodes; dotted translation keys are no longer misclassified as technical.
 - Aliased translation-hook bindings and nested notification receivers are recognized; computed technical callees are excluded.
 - Public Vue helpers now surface parse errors as bounded `HunterError`s.
 - Reports accept `"skip": true` on a finding, leaving it untouched while keeping AST verification complete.

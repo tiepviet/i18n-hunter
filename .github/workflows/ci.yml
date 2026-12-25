@@ -7,14 +7,54 @@ on:
 
 permissions:
   contents: read
+  checks: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      examples: ${{ steps.diff.outputs.examples }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # Diff only the new push when every job passed on the previous head.
+          base="$PR_BASE"
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            green=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BEFORE/check-runs?per_page=100" --jq \
+              '[.check_runs[] | select(.app.slug == "github-actions") | .conclusion] | length > 0 and all(. == "success" or . == "skipped")' || true)
+            if [ "$green" = true ]; then base="$BEFORE"; fi
+          fi
+
+          code=true
+          examples=true
+          if [ -n "$base" ] && files=$(git diff --name-only "$base...$HEAD"); then
+            echo "$files"
+            changed() { if echo "$files" | grep -qE "$1"; then echo true; else echo false; fi; }
+            workflow='^\.github/workflows/ci\.yml$'
+            code=$(changed "$workflow|^src/|^scripts/|^[^/]+\.(json|js|ts)$|^\.prettier")
+            examples=$(changed "$workflow|^examples/")
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "examples=$examples" >> "$GITHUB_OUTPUT"
+
   quality:
     name: Quality and package
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +73,8 @@ jobs:
 
   tests:
     name: Node ${{ matrix.node }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -49,6 +91,8 @@ jobs:
 
   examples:
     name: Examples build
+    needs: changes
+    if: needs.changes.outputs.examples == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,16 +101,14 @@ jobs:
           node-version: 22.13.0
           cache: npm
       - run: npm install --no-audit --no-fund
-        working-directory: examples/react-app
-      - run: npm run build
-        working-directory: examples/react-app
-      - run: npm install --no-audit --no-fund
         working-directory: examples/vue-app
       - run: npm run build
         working-directory: examples/vue-app
 
   windows-smoke:
     name: Windows CLI smoke
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -29,11 +29,11 @@ describe('discovery edges', () => {
 
   it('src/ trailing slash normalizes instead of E_PATH_OUTSIDE_ROOT', () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Hello</div>')
+    project.write('src/App.vue', '<template><div>Hello</div></template>')
 
     const result = discoverSourceFiles(project.root, { scanPaths: ['src/'] })
 
-    expect(result.files).toEqual(['src/App.tsx'])
+    expect(result.files).toEqual(['src/App.vue'])
     expect(result.diagnostics).toEqual([])
     expect(result.complete).toBe(true)
   })

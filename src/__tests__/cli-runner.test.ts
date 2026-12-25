@@ -34,7 +34,7 @@ describe('CLI runner', () => {
 
   it('rejects invalid formats without creating a report', async () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Hello</div>')
+    project.write('src/App.vue', '<template><div>Hello</div></template>')
     const context = io()
 
     expect(await runCli(['scan', '--format', 'xml'], context.io)).toBe(1)
@@ -44,7 +44,7 @@ describe('CLI runner', () => {
 
   it('includes the HunterError code in stderr for CLI failures', async () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Hello</div>')
+    project.write('src/App.vue', '<template><div>Hello</div></template>')
     const context = io()
 
     expect(await runCli(['scan', '--format', 'xml'], context.io)).toBe(1)
@@ -53,8 +53,8 @@ describe('CLI runner', () => {
 
   it('writes reports for clean and incomplete scans with documented exit codes', async () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Hello</div>')
-    project.write('src/Broken.tsx', 'export const Broken = () => <div>Broken')
+    project.write('src/App.vue', '<template><div>Hello</div></template>')
+    project.write('src/Broken.vue', '<template><div>Broken')
     const context = io()
 
     expect(await runCli(['scan', '--filename', 'report', '--format', 'json,md'], context.io)).toBe(
@@ -69,17 +69,17 @@ describe('CLI runner', () => {
 
   it('runs apply, sync, rollback, and clean without exiting successfully on operation errors', async () => {
     project = createTempProject()
-    const original = 'export const App = () => <div>Hello</div>'
-    project.write('src/App.tsx', original)
+    const original = '<template><div>Hello</div></template>'
+    project.write('src/App.vue', original)
     const context = io()
 
     expect(await runCli(['scan', '--filename', 'report', '--format', 'json'], context.io)).toBe(0)
     const report = join(project.root, 'i18n-reports/report.json')
-    expect(await runCli(['apply', '--experimental-react', '--report', report], context.io)).toBe(0)
-    expect(project.read('src/App.tsx')).toContain("t('")
+    expect(await runCli(['apply', '--report', report], context.io)).toBe(0)
+    expect(project.read('src/App.vue')).toContain("t('")
     expect(await runCli(['sync', '--report', report], context.io)).toBe(0)
     expect(await runCli(['rollback'], context.io)).toBe(0)
-    expect(project.read('src/App.tsx')).toBe(original)
+    expect(project.read('src/App.vue')).toBe(original)
     expect(await runCli(['clean', '--yes'], context.io)).toBe(0)
   })
 

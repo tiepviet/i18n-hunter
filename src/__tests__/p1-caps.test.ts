@@ -12,7 +12,7 @@ import { createTempProject, type TempProject } from './helpers/temp-project.js'
 let project: TempProject | undefined
 afterEach(() => project?.cleanup())
 
-function validManifestEntry(filePath = 'src/App.tsx', mode = 0o644) {
+function validManifestEntry(filePath = 'src/App.vue', mode = 0o644) {
   return {
     filePath,
     backupPath: `backups/${filePath}`,
@@ -87,13 +87,13 @@ describe('p1 caps', () => {
 
   it('rejects executable/world-writable modes at the schema', () => {
     for (const bad of [0o755, 0o777, 0o711, 0o666]) {
-      expect(() => parseManifest(validManifest([validManifestEntry('src/App.tsx', bad)]))).toThrow(
+      expect(() => parseManifest(validManifest([validManifestEntry('src/App.vue', bad)]))).toThrow(
         expect.objectContaining({ code: 'E_MANIFEST_SCHEMA' }),
       )
     }
     for (const good of [0o600, 0o640, 0o644, 0o444, 0o400]) {
       expect(() =>
-        parseManifest(validManifest([validManifestEntry('src/App.tsx', good)])),
+        parseManifest(validManifest([validManifestEntry('src/App.vue', good)])),
       ).not.toThrow()
     }
   })
@@ -102,12 +102,10 @@ describe('p1 caps', () => {
     project = createTempProject('i18n-hunter-p1-')
     const fileCount = 12
     for (let i = 0; i < fileCount; i += 1) {
-      // Trailing (not leading) padding: leading `//` blocks shift the import
-      // insertion point in planReactBindings, which is out of scope here.
       const padding = '// padding line for diff-cap test\n'.repeat(16_000)
       project.write(
-        `src/App${i}.tsx`,
-        `export const App${i} = () => <div>Message number ${i}</div>\n${padding}`,
+        `src/App${i}.vue`,
+        `<template><div>Message number ${i}</div></template>\n<script>\n${padding}</script>\n`,
       )
     }
     const report = await scanForHardcodedStrings(
@@ -125,7 +123,6 @@ describe('p1 caps', () => {
       markdown: false,
     })
     const result = await applyReport(join(project.root, 'report.json'), {
-      experimentalReact: true,
       basePath: project.root,
       stateDir: '.state',
       dryRun: true,

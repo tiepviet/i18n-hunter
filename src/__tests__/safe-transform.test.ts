@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { generateCatalog } from '../catalog.js'
 import { runCli } from '../cli-runner.js'
-import { parseReactSource } from '../react-parser.js'
 import { scanForHardcodedStrings } from '../scanner.js'
 import { parseVueSource } from '../vue-parser.js'
 import { createReport } from './helpers/report-fixtures.js'
@@ -27,8 +26,7 @@ async function run(argv: string[], root: string) {
 async function migrate(file: string, content: string): Promise<string> {
   project = createTempProject()
   project.write(file, content)
-  const flags = file.endsWith('.vue') ? [] : ['--experimental-react']
-  const result = await run(['migrate', ...flags], project.root)
+  const result = await run(['migrate'], project.root)
   expect(result.err).not.toContain('[i18n-hunter]')
   expect(result.code).toBe(0)
   return project.read(file).replace(/src[_.]\w+(?:\.\w+)+/gu, 'KEY')
@@ -36,8 +34,6 @@ async function migrate(file: string, content: string): Promise<string> {
 
 const vueValues = async (source: string): Promise<string[]> =>
   (await parseVueSource(source, 'src/A.vue')).candidates.map((candidate) => candidate.value)
-const reactValues = (source: string): string[] =>
-  parseReactSource(source, 'src/A.tsx').candidates.map((candidate) => candidate.value)
 
 describe('logic strings are never translated', () => {
   it('keeps Vue template comparisons, member keys and call arguments', async () => {
@@ -50,27 +46,26 @@ describe('logic strings are never translated', () => {
     expect(values).toEqual(['Welcome back', 'Create account', 'No name', 'No email', 'Page '])
   })
 
-  it('keeps JSX comparisons, attribute logic and class templates', () => {
-    const values = reactValues(`export function A({ s, x }) {
-      return <div className={\`btn \${x}\`} title={s === 'active' ? 'Is active' : 'Is off'}>
-        {s === 'idle' && 'Waiting for you'}
-        {s === 'idle' && <b>Ready</b>}
+  it('keeps class templates and conditions around rendered strings', async () => {
+    const values = await vueValues(`<template>
+      <div :class="\`btn \${x}\`" :title="s === 'active' ? 'Is active' : 'Is off'">
+        {{ s === 'idle' && 'Waiting for you' }}
+        <b v-if="s === 'idle'">Ready</b>
       </div>
-    }`)
+    </template>`)
     expect(values).toEqual(['Is active', 'Is off', 'Waiting for you', 'Ready'])
   })
 
-  it('reports ambiguous script strings instead of translating them', () => {
-    const result = parseReactSource(
-      `export function A() {
-        const [tab] = useState('all')
+  it('reports ambiguous script strings instead of translating them', async () => {
+    const result = await parseVueSource(
+      `<script setup>
+        const tab = ref('All')
         const order = () => { return 'asc' }
         const css = () => { return 'flex items-center' }
         const label = () => { return 'Ascending' }
         const vi = () => { return 'đang tải' }
-        return <p>{tab}</p>
-      }`,
-      'src/A.tsx',
+      </script>`,
+      'src/A.vue',
     )
     expect(result.candidates.map((candidate) => candidate.value)).toEqual(['Ascending', 'đang tải'])
     expect(result.diagnostics.map(({ severity, lineNumber }) => [severity, lineNumber])).toEqual([
@@ -99,13 +94,12 @@ describe('logic strings are never translated', () => {
 })
 
 describe('existing translations are preserved', () => {
-  it('leaves translated JSX attributes alone', () => {
+  it('leaves translated attributes alone', async () => {
     expect(
-      reactValues(`import { useTranslation } from 'react-i18next'
-      export function A() {
-        const { t } = useTranslation()
-        return <input placeholder={t('search_placeholder')} title={t('x', 'Fallback text')} />
-      }`),
+      await vueValues(`<script setup>
+      const { t } = useI18n()
+      </script>
+      <template><input :placeholder="t('search_placeholder')" :title="t('x', 'Fallback text')" /></template>`),
     ).toEqual([])
   })
 
@@ -178,33 +172,6 @@ const save = () => { toast.success('Saved it') }
     expect(output).toContain("{ label = 'Submit form' }")
     expect(output).toContain("toast.success(t('KEY'))")
     expect(output).toContain("{{ $t('KEY') }}")
-  })
-
-  it('handles React shadowing, late bindings, parameter defaults and async components', async () => {
-    const output = await migrate(
-      'src/A.tsx',
-      `import { useTranslation } from 'react-i18next'
-export function Shadow({ tags }) {
-  const { t } = useTranslation()
-  return <ul>{tags.map((t) => <li>Tag name {t}</li>)}</ul>
-}
-export function Late() {
-  const title = 'Hello world'
-  const { t } = useTranslation()
-  return <p>{title}{t('x')}</p>
-}
-export function Btn({ label = 'Submit form' }) {
-  return <button>{label}</button>
-}
-export async function Page() {
-  return <h1>Server page</h1>
-}
-`,
-    )
-    expect(output).toContain("<li>{i18nT('KEY')} {t}</li>")
-    expect(output).toContain("const title = i18nT('KEY')")
-    expect(output).toContain("label = 'Submit form'")
-    expect(output).toContain('<h1>Server page</h1>')
   })
 })
 
@@ -300,33 +267,35 @@ describe('large Vue projects', () => {
   })
 })
 
-describe('React transforms are opt-in', () => {
+describe('only Vue files are rewritten', () => {
   const vue = '<template><p>Vue text</p></template>'
-  const react = 'export const App = () => <p>React text</p>'
+  const script = "export const save = () => toast.success('Script text')\n"
 
-  it('migrates only Vue files by default', async () => {
+  it('migrates Vue files and ignores scripts, even broken ones', async () => {
     project = createTempProject()
     project.write('src/A.vue', vue)
-    project.write('src/B.tsx', react)
-    project.write('src/broken.tsx', 'export const = <')
+    project.write('src/b.ts', script)
+    project.write('src/broken.ts', 'export const = <')
     const result = await run(['migrate'], project.root)
     expect(result.code).toBe(0)
-    expect(result.err).toContain('--experimental-react')
+    expect(result.err).toContain('Only .vue files are migrated')
     expect(project.read('src/A.vue')).toContain('$t(')
-    expect(project.read('src/B.tsx')).toBe(react)
-    expect(project.read('locales/en.json')).not.toContain('React text')
+    expect(project.read('src/b.ts')).toBe(script)
+    expect(project.read('locales/en.json')).not.toContain('Script text')
   })
 
-  it('refuses a strict React apply without the flag', async () => {
+  it('refuses script findings in a strict apply and skips them with --allow-partial', async () => {
     project = createTempProject()
-    project.write('src/B.tsx', react)
-    await run(['scan', '--filename', 'r', '--format', 'json'], project.root)
+    project.write('src/A.vue', vue)
+    project.write('src/b.ts', script)
+    expect(
+      (await run(['scan', '--filename', 'r', '--format', 'json'], project.root)).err,
+    ).toContain('src/b.ts:1')
     const apply = ['apply', '--report', 'i18n-reports/r.json']
-    const refused = await run(apply, project.root)
-    expect(refused.code).toBe(1)
-    expect(refused.err).toContain('--experimental-react')
-    expect(project.read('src/B.tsx')).toBe(react)
-    expect((await run([...apply, '--experimental-react'], project.root)).code).toBe(0)
-    expect(project.read('src/B.tsx')).toContain("t('")
+    expect((await run(apply, project.root)).code).toBe(1)
+    expect(project.read('src/A.vue')).toBe(vue)
+    expect((await run([...apply, '--allow-partial'], project.root)).code).toBe(0)
+    expect(project.read('src/A.vue')).toContain('$t(')
+    expect(project.read('src/b.ts')).toBe(script)
   })
 })

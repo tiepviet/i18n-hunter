@@ -55,22 +55,22 @@ describe('security integration', () => {
     const outside = project('i18n-hunter-state-children-outside-')
     temp.mkdir('.state')
     symlinkSync(outside.root, join(temp.root, '.state/transactions'), 'dir')
-    temp.write('src/App.tsx', 'export const App = () => <div>Safe message</div>')
+    temp.write('src/App.vue', '<template><div>Safe message</div></template>')
     const report = await scanForHardcodedStrings({ scanPaths: ['src'] }, temp.root)
     const reportPath = temp.write('report.json', JSON.stringify(report))
 
     await expect(
-      applyReport(reportPath, { experimentalReact: true, basePath: temp.root, stateDir: '.state' }),
+      applyReport(reportPath, { basePath: temp.root, stateDir: '.state' }),
     ).rejects.toThrow(/symlink|managed state|transactions/i)
     expect(existsSync(join(outside.root, 'transactions'))).toBe(false)
   })
 
   it('never scans the managed state directory end-to-end, whatever it is named', async () => {
     const temp = project()
-    temp.write('src/App.tsx', 'export const App = () => <div>Real message</div>')
+    temp.write('src/App.vue', '<template><div>Real message</div></template>')
     temp.write(
-      'hunter-state/transactions/t/backups/src/App.tsx',
-      'export const App = () => <div>Real message</div>',
+      'hunter-state/transactions/t/backups/src/App.vue',
+      '<template><div>Real message</div></template>',
     )
 
     const report = await scanForHardcodedStrings(
@@ -79,13 +79,13 @@ describe('security integration', () => {
     )
 
     expect(report.summary.filesScanned).toBe(1)
-    expect(report.findings.map((item) => item.filePath)).toEqual(['src/App.tsx'])
+    expect(report.findings.map((item) => item.filePath)).toEqual(['src/App.vue'])
   })
 
   it('refuses to apply a report that targets the managed state directory', async () => {
     const temp = project()
-    temp.write('src/App.tsx', 'export const App = () => <div>Hello</div>')
-    temp.write('.state/transactions/t/backups/src/App.tsx', 'export const backup = true')
+    temp.write('src/App.vue', '<template><div>Hello</div></template>')
+    temp.write('.state/transactions/t/backups/src/App.vue', 'export const backup = true')
     const report = await scanForHardcodedStrings(
       { scanPaths: ['.'], stateDir: '.state', includeValues: true },
       temp.root,
@@ -97,14 +97,14 @@ describe('security integration', () => {
     forged.findings.push({
       ...victim,
       id: 'finding-' + 'f'.repeat(64),
-      filePath: '.state/transactions/t/backups/src/App.tsx',
+      filePath: '.state/transactions/t/backups/src/App.vue',
     })
     forged.summary.findings = forged.findings.length
     forged.summary.categories[victim.category] += 1
     const reportPath = temp.write('report.json', JSON.stringify(forged))
 
     await expect(
-      applyReport(reportPath, { experimentalReact: true, basePath: temp.root, stateDir: '.state' }),
+      applyReport(reportPath, { basePath: temp.root, stateDir: '.state' }),
     ).rejects.toThrow(/not an apply target/i)
   })
 
@@ -226,8 +226,8 @@ describe('security integration', () => {
         parentTransactionId: null,
         entries: [
           {
-            filePath: 'src/App.tsx',
-            backupPath: 'backups/src/Other.tsx',
+            filePath: 'src/App.vue',
+            backupPath: 'backups/src/Other.vue',
             beforeHash: 'c'.repeat(64),
             afterHash: 'd'.repeat(64),
             mode: 0o644,
@@ -278,8 +278,8 @@ describe('security integration', () => {
       parentTransactionId: null,
       entries: [
         {
-          filePath: 'src/App.tsx',
-          backupPath: 'backups/src/App.tsx',
+          filePath: 'src/App.vue',
+          backupPath: 'backups/src/App.vue',
           beforeHash: 'c'.repeat(64),
           afterHash: 'd'.repeat(64),
           mode: 0o777,

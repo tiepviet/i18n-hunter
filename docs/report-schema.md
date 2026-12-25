@@ -11,7 +11,7 @@ Reports are strict runtime-validated JSON. Unknown fields, invalid hashes, dupli
   "complete": true,
   "scan": {
     "paths": ["src"],
-    "includePatterns": ["**/*.{vue,ts,tsx,js,jsx,mts,cts,mjs,cjs}"],
+    "includePatterns": ["**/*.{vue,ts,js,mts,cts,mjs,cjs}"],
     "excludePatterns": ["**/node_modules/**"],
     "limits": {
       "maxFileBytes": 2000000,
@@ -32,7 +32,7 @@ Reports are strict runtime-validated JSON. Unknown fields, invalid hashes, dupli
 ```json
 {
   "id": "finding-<sha256>",
-  "filePath": "src/App.tsx",
+  "filePath": "src/App.vue",
   "fileSha256": "<64 lowercase hex characters>",
   "sliceSha256": "<64 lowercase hex characters>",
   "valueSha256": "<64 lowercase hex characters; present only with --include-values>",
@@ -44,7 +44,7 @@ Reports are strict runtime-validated JSON. Unknown fields, invalid hashes, dupli
   "suggestedKey": "src.app.btn.save_changes",
   "context": "tag:button",
   "category": "button",
-  "transform": "react-jsx-text",
+  "transform": "vue-template-text",
   "range": { "start": 120, "end": 134 },
   "component": {}
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { HunterError } from './errors.js'
 import { scanLimitCeilings } from './limits.js'
+import { hasSourceExtension } from './path-policy.js'
 import { findingCategories, transformKinds, type ExtractionReport } from './types.js'
 
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -14,15 +15,7 @@ const filePathSchema = z
   .min(1)
   .max(4096)
   .regex(/^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\\)(?!.*\/\/)[^:\0]+$/u)
-  .refine(
-    (value) =>
-      ['.vue', '.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'].includes(
-        value.slice(value.lastIndexOf('.')).toLowerCase(),
-      ),
-    {
-      message: 'Unsupported source extension',
-    },
-  )
+  .refine(hasSourceExtension, { message: 'Unsupported source extension' })
 
 const diagnosticPathSchema = z
   .string()
@@ -46,10 +39,7 @@ const componentSchema = z.strictObject({
   start: z.number().int().nonnegative(),
   end: z.number().int().positive(),
   bodyStart: z.number().int().nonnegative(),
-  expressionBody: z.boolean().optional(),
-  expressionStart: z.number().int().nonnegative().optional(),
-  expressionEnd: z.number().int().positive().optional(),
-  kind: z.enum(['react-function', 'vue-script-setup', 'vue-options']),
+  kind: z.enum(['vue-script-setup', 'vue-options']),
 })
 
 export const ScanResultSchema = z

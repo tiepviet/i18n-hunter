@@ -5,24 +5,23 @@ import {
   isTechnicalValue,
   isVisibleText,
 } from '../i18n-taxonomy.js'
-import { parseJavaScriptSource } from '../javascript-extractor.js'
-import { isJsxSourcePath, isTypeScriptSourcePath } from '../path-policy.js'
-import { parseReactSource } from '../react-parser.js'
+import { planVueBindings } from '../inject-vue.js'
+import { parseJavaScriptSource, parseScriptSource } from '../javascript-extractor.js'
+import { isTypeScriptSourcePath } from '../path-policy.js'
 import { parseVueSource } from '../vue-parser.js'
 
-function extract(code: string, file = 'src/App.tsx') {
+function extract(code: string) {
   return parseJavaScriptSource({
     content: code,
     fullSource: code,
-    filePath: file,
+    filePath: 'src/App.vue',
     typescript: true,
-    jsx: true,
-    componentMode: 'react',
+    componentMode: 'vue-script-setup',
   })
 }
 
 describe('audit fixes', () => {
-  it('shares taxonomy between frameworks', () => {
+  it('classifies tags and contexts', () => {
     expect(categoryForTag('BUTTON', 'Save')).toBe('button')
     expect(categoryForTag('blockquote', 'Quote')).toBe('message')
     expect(categoryForContext('tag:button', 'Save')).toBe('button')
@@ -44,26 +43,15 @@ describe('audit fixes', () => {
     expect(isTypeScriptSourcePath('SRC/APP.TS')).toBe(true)
     expect(isTypeScriptSourcePath('src/app.mts')).toBe(true)
     expect(isTypeScriptSourcePath('src/app.cts')).toBe(true)
-    expect(isJsxSourcePath('src/app.JS')).toBe(true)
-    expect(isJsxSourcePath('src/app.mjs')).toBe(true)
-    expect(isJsxSourcePath('src/app.ts')).toBe(false)
-    expect(isJsxSourcePath('src/app.tsx')).toBe(true)
-  })
-
-  it('extracts JSX expression strings', () => {
-    const result = extract(`export const A = () => <div>{'Hello'}</div>`)
-    expect(result.candidates.some((c) => c.transform === 'react-expression-string')).toBe(true)
   })
 
   it('flags bare toast calls as notifications', () => {
-    const result = extract(`toast('Saved successfully')\nexport const A = () => <div>Hi</div>`)
+    const result = extract(`toast('Saved successfully')`)
     expect(result.candidates.some((c) => c.isNotification)).toBe(true)
   })
 
-  it('flags useState initial strings', () => {
-    const result = extract(
-      `import { useState } from 'react'\nexport const A = () => { const [v] = useState('Hello world'); return <div>{v}</div> }`,
-    )
+  it('flags user-facing ref values', () => {
+    const result = extract(`const title = ref('Hello world')`)
     expect(result.candidates.some((c) => c.value === 'Hello world')).toBe(true)
   })
 
@@ -78,31 +66,23 @@ describe('audit fixes', () => {
   })
 
   it('skips pure interpolations without literal text', () => {
-    const result = extract(
-      `export const A = () => { const x = 1; const s = \`\${x}\`; return <div>{s}</div> }`,
-    )
-    expect(result.candidates.filter((c) => c.value.includes('${x}'))).toEqual([])
+    const result = extract(`const x = 1; const title = \`\${x}\``)
+    expect(result.candidates).toEqual([])
   })
 
-  it('supports memo components and named exports', () => {
-    const result = extract(
-      `import { memo } from 'react'\nexport const Card = memo(() => <div>Memo message</div>)\nexport function Panel() { return <div>Panel message</div> }`,
+  it('parses standalone scripts, including render functions in plain JavaScript', () => {
+    const js = parseScriptSource(`export const A = { render: () => <b>Hi there</b> }`, 'src/A.mjs')
+    expect(js).toEqual({ candidates: [], diagnostics: [] })
+    expect(parseScriptSource('const value = <string>getInput()', 'src/a.ts').diagnostics).toEqual(
+      [],
     )
-    const memo = result.candidates.find((c) => c.value === 'Memo message')
-    const panel = result.candidates.find((c) => c.value === 'Panel message')
-    expect(memo?.component?.name).toBe('Card')
-    expect(panel?.component?.name).toBe('Panel')
-  })
-
-  it('parses .mts and .mjs sources', () => {
-    expect(() =>
-      parseReactSource(`export const A = () => <div>Hi there</div>`, 'src/A.mjs'),
-    ).not.toThrow()
-    const r = parseReactSource(
+    const r = parseScriptSource(
       `export function greet(title = 'Hello world') { return title }`,
       'src/A.mts',
     )
-    expect(r.candidates.length).toBeGreaterThan(0)
+    expect(r.diagnostics).toEqual([])
+    expect(r.candidates.map((c) => c.value)).toEqual(['Hello world'])
+    expect(r.candidates[0]?.component).toBeUndefined()
   })
 
   it('extracts Vue interpolations and v-text', async () => {
@@ -125,31 +105,23 @@ describe('audit fixes', () => {
     expect(result.candidates.length).toBeGreaterThan(0)
   })
 
-  it('supports export const memo wrappers', () => {
-    const r = parseReactSource(
-      `import { memo } from 'react'\nexport const Card = memo(() => <div>Memo card hello</div>)`,
-      'src/Card.tsx',
-    )
-    expect(r.candidates.find((c) => c.value === 'Memo card hello')?.component?.name).toBe('Card')
-  })
-
   it('does not flag non-user-facing parameter defaults', () => {
-    const r = parseReactSource(`export function f(mode = 'dark') { return mode }`, 'src/f.ts')
+    const r = parseScriptSource(`export function f(mode = 'dark') { return mode }`, 'src/f.ts')
     expect(r.candidates.some((c) => c.value === 'dark')).toBe(false)
   })
 
   it('flags user-facing parameter defaults', () => {
-    const r = parseReactSource(
+    const r = parseScriptSource(
       `export function f(title = 'Hello world') { return title }`,
       'src/f.ts',
     )
     expect(r.candidates.some((c) => c.value === 'Hello world')).toBe(true)
   })
 
-  it('normalizes JSX attribute case', () => {
-    const r = parseReactSource(
-      `export const A = () => <input ARIA-LABEL="Close dialog now" />`,
-      'src/A.tsx',
+  it('normalizes attribute case', async () => {
+    const r = await parseVueSource(
+      `<template><input ARIA-LABEL="Close dialog now" /></template>`,
+      'src/A.vue',
     )
     expect(r.candidates.some((c) => c.value === 'Close dialog now')).toBe(true)
   })
@@ -176,30 +148,12 @@ describe('audit fixes', () => {
     expect(cond.diagnostics.length).toBeGreaterThanOrEqual(0)
   })
 
-  it('recognizes namespaced React hooks without duplicating', async () => {
-    const { planReactBindings } = await import('../inject-react.js')
-    const code = `import * as React from 'react'\nexport const A = () => { const { t } = React.useTranslation(); return <div>Hi there world</div> }`
-    const parsed = parseReactSource(code, 'src/A.tsx')
-    const findings = parsed.candidates.map((c, i) => ({
-      id: `finding-${i}`,
-      filePath: 'src/A.tsx',
-      fileSha256: 'a'.repeat(64),
-      sliceSha256: 'b'.repeat(64),
-      lineNumber: 1,
-      columnNumber: 0,
-      endLineNumber: 1,
-      endColumnNumber: 1,
-      suggestedKey: 'a.b.c',
-      context: c.context,
-      category: c.category,
-      transform: c.transform,
-      range: c.range,
-      component: c.component,
-    }))
-    const plan = planReactBindings(code, 'src/A.tsx', findings as never)
-    // Existing namespaced binding reused: no new hook edit.
+  it('reuses a namespaced hook binding without adding a second one', async () => {
+    const code = `<script setup>\nimport * as I18n from 'vue-i18n'\nconst { t } = I18n.useI18n()\nconst title = 'Hi there world'\n</script>`
+    const parsed = await parseVueSource(code, 'src/A.vue')
+    const plan = planVueBindings(code, 'src/A.vue', parsed.candidates as never)
     expect(plan.bindings.get(parsed.candidates[0]?.component?.id ?? '')).toBe('t')
-    expect(plan.edits.filter((e) => e.kind === 'hook')).toHaveLength(0)
+    expect(plan.edits).toHaveLength(0)
   })
 
   it('reuses Vue member-form bindings', async () => {

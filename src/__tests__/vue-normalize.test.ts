@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseVueSource } from '../vue-parser.js'
 
 describe('Vue normalize (N2+N4)', () => {
-  it('extracts camelCase ariaLabel in Vue like React', async () => {
+  it('extracts camelCase ariaLabel', async () => {
     const code = `<template><input ariaLabel="Search label" /></template>`
     const result = await parseVueSource(code, 'src/App.vue')
     expect(result.candidates.map((item) => item.value)).toContain('Search label')

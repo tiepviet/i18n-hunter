@@ -36,7 +36,7 @@ describe('vue-template-attribute context strictness', () => {
 
   it('keeps generic 2-part contexts for other transforms', () => {
     const report = structuredClone(createReport())
-    report.findings[0]!.transform = 'react-jsx-text'
+    report.findings[0]!.transform = 'script-string'
     report.findings[0]!.context = 'foo:bar'
     expect(ExtractionReportSchema.safeParse(report).success).toBe(true)
   })
