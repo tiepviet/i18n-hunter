@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 - Unreleased
+## 0.3.0 - 2026-12-26
 
 ### Added
 
@@ -13,7 +13,6 @@
 
 - Values without letters, text inside `<code>`, `<kbd>`, and icon tags, and existing translation keys are no longer extracted.
 - Informational diagnostics are limited to positions that hold text, and include the line.
-
 - `migrate` now writes readable keys and fills the catalog with the source text instead of empty strings. Set `"readableKeys": false` in the config file to keep opaque keys.
 - `migrate` picks a new key when the catalog already holds different text under the suggested one, or text on its path, so the interface keeps its wording.
 - Vue text with interpolations is extracted as one sentence, and template literals and `+` concatenation in Vue bindings are translated.
