@@ -168,4 +168,66 @@ describe('practical usability', () => {
     expect(readFileSync(join(root.root, 'src/Legacy.tsx'), 'utf8')).toContain('Old panel title')
     expect(readFileSync(join(root.root, 'locales/en.json'), 'utf8')).not.toContain('src_Legacy')
   })
+
+  it('migrate writes readable keys and the source text, and keeps the report redacted', async () => {
+    const root = temp()
+    root.write(
+      'src/App.tsx',
+      `import { useTranslation } from 'react-i18next'
+export const App = ({ name }: { name: string }) => {
+  const { t } = useTranslation()
+  const title = \`Hello \${name}!\`
+  return <main title={title}><h1>Home | me@x.com</h1><p>Two
+      lines</p></main>
+}
+`,
+    )
+    const context = io(root)
+    expect(await runCli(['migrate'], context.io)).toBe(0)
+    expect(readFileSync(join(root.root, 'src/App.tsx'), 'utf8')).toContain('.home_me_x_com')
+    const catalog = readFileSync(join(root.root, 'locales/en.json'), 'utf8')
+    expect(catalog).toContain('"Hello {{0}}!"')
+    expect(catalog).toContain('"Home | me@x.com"')
+    expect(catalog).toContain('"Two lines"')
+    const report = readFileSync(join(root.root, 'i18n-reports/migrate-report.json'), 'utf8')
+    expect(report).not.toContain('hardcodedString')
+    expect(report).not.toContain('valueSha256')
+  })
+
+  it('migrate writes vue-i18n message syntax with list interpolation', async () => {
+    const root = temp()
+    root.write(
+      'src/App.vue',
+      `<script setup lang="ts">
+const name = 'x'
+const title = \`Hello \${name} {ok}\`
+</script>
+<template><h1 :title="title">Home | me@x.com</h1></template>
+`,
+    )
+    const context = io(root)
+    expect(await runCli(['migrate'], context.io)).toBe(0)
+    expect(readFileSync(join(root.root, 'src/App.vue'), 'utf8')).toMatch(/t\('[^']+', \[name\]\)/u)
+    const messages = readFileSync(join(root.root, 'locales/en.json'), 'utf8')
+    expect(messages).toContain(`"Hello {0} {'{'}ok{'}'}"`)
+    expect(messages).toContain(`"Home {'|'} me{'@'}x.com"`)
+  })
+
+  it('migrate warns when a readable key already holds different text', async () => {
+    const root = temp()
+    root.write('src/App.tsx', mixedApp)
+    root.write('locales/en.json', '{"src":{"btn":{"save_changes":"Save it"}}}')
+    const context = io(root)
+    expect(await runCli(['migrate'], context.io)).toBe(0)
+    expect(context.err()).toContain('src.btn.save_changes keeps its existing, different text')
+    expect(readFileSync(join(root.root, 'locales/en.json'), 'utf8')).toContain('Save it')
+  })
+
+  it('migrate honours readableKeys: false', async () => {
+    const root = temp()
+    root.write('src/App.tsx', mixedApp)
+    root.write('i18n-hunter.config.json', '{"readableKeys":false}')
+    expect(await runCli(['migrate'], io(root).io)).toBe(0)
+    expect(readFileSync(join(root.root, 'src/App.tsx'), 'utf8')).toMatch(/\.u_[0-9a-f]{20}/u)
+  })
 })

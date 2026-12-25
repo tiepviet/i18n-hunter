@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `migrate` now writes readable keys and fills the catalog with the source text instead of empty strings. Set `"readableKeys": false` in the config file to keep opaque keys.
+- `migrate` warns when the catalog already holds different text under a key.
+
+### Fixed
+
+- Template literals in Vue now generate `t('key', [name])`. The previous `{ 0: name }` form rendered blank in `vue-i18n`.
+
 ## 0.2.0 - 2026-12-03
 
 ### Security

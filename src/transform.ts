@@ -141,6 +141,7 @@ function replacementForFinding(
   filePath: string,
 ): string {
   const key = finding.suggestedKey
+  const isVue = isVueSourcePath(filePath)
   switch (finding.transform) {
     case 'vue-template-text':
       return `{{ $t('${key}') }}`
@@ -192,9 +193,15 @@ function replacementForFinding(
         throw new HunterError('E_REPORT_SCHEMA', 'Expected a template literal', finding.filePath)
       }
       const interpolation = expression.expressions
-        .map((item, index) => `${index}: ${generate(item).code}`)
+        .map((item, index) => {
+          const code = generate(item).code
+          return isVue ? code : `${index}: ${code}`
+        })
         .join(', ')
-      return `${binding}('${key}', { ${interpolation} })`
+      // vue-i18n resolves `{0}` from a list only; an object with numeric keys renders blank.
+      return isVue
+        ? `${binding}('${key}', [${interpolation}])`
+        : `${binding}('${key}', { ${interpolation} })`
     }
     default:
       throw new HunterError(

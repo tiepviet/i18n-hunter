@@ -11,13 +11,18 @@ export interface CatalogOptions {
   basePath: string
   outputPath?: string
   locale?: string
+  /** Source text by suggested key. Keys without an entry get an empty placeholder. */
+  messages?: ReadonlyMap<string, string>
 }
 
 export interface CatalogResult {
   path: string
   added: number
   preserved: number
+  /** Keys not written because an existing text value sits on their path. */
   collisions: string[]
+  /** Preserved keys whose existing value differs from the source text. */
+  differing: string[]
   total: number
 }
 
@@ -66,6 +71,8 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
   )
 
   const collisions: string[] = []
+  const differing: string[] = []
+  const addedKeys = new Set<string>()
   let added = 0
   let preserved = 0
   for (const finding of parsed.findings) {
@@ -76,7 +83,10 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
     )
       continue
     const key = finding.suggestedKey
+    const message = options.messages?.get(key)
     if (flat.has(key)) {
+      if (message !== undefined && !addedKeys.has(key) && flat.get(key) !== message)
+        differing.push(key)
       preserved += 1
       continue
     }
@@ -84,8 +94,8 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
       collisions.push(key)
       continue
     }
-    // Empty string is a deliberate placeholder: translations are never inferred.
-    flat.set(key, '')
+    flat.set(key, message ?? '')
+    addedKeys.add(key)
     added += 1
   }
 
@@ -93,7 +103,7 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
   for (const [key, value] of flat) assign(merged, key, value)
   atomicWriteFile(path, `${JSON.stringify(merged, null, 2)}\n`, 0o644)
 
-  return { path, added, preserved, collisions, total: flat.size }
+  return { path, added, preserved, collisions, differing, total: flat.size }
 }
 
 export function generateCatalogFromFile(
