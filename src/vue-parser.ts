@@ -1,15 +1,13 @@
 import { parseExpression } from '@babel/parser'
 import {
   categoryForTag,
-  isTechnicalCalleeName,
   isTechnicalValue,
-  isTranslationCalleeName,
   isUserFacingAttribute,
   isVisibleText,
   normalizeAttributeName,
 } from './i18n-taxonomy.js'
 import { HunterError, safeMessage } from './errors.js'
-import { calleeName, parseJavaScriptSource } from './javascript-extractor.js'
+import { parseJavaScriptSource, renderedChildren } from './javascript-extractor.js'
 import { createSourceIndex, trimRange, type SourceIndex } from './source-range.js'
 import type {
   Diagnostic,
@@ -312,6 +310,7 @@ function walkTemplate(
   }
 
   if (node.type === compiler.NodeTypes.ELEMENT) {
+    if (hasVPre(node.loc.source)) return
     const tag = typeof node.tag === 'string' ? node.tag : null
     for (const property of node.props ?? []) {
       if (property.type === compiler.NodeTypes.ATTRIBUTE) {
@@ -357,6 +356,12 @@ function walkTemplate(
       lineIndex,
     )
   }
+}
+
+/** The compiler drops `v-pre` from the parsed props, so read the opening tag itself. */
+function hasVPre(source: string): boolean {
+  const openingTag = /^<(?:"[^"]*"|'[^']*'|[^'">])*>/u.exec(source)?.[0] ?? ''
+  return /\sv-pre(?=[\s=/>])/u.test(openingTag.replace(/"[^"]*"|'[^']*'/gu, ''))
 }
 
 function addTextCandidate(
@@ -454,53 +459,25 @@ function addInterpolationCandidate(
   }
 }
 
+/**
+ * Collect literals that the expression renders. Returns true when a rendered
+ * template literal was found: it needs per-quasi range mapping, so it is
+ * reported instead of extracted.
+ */
 function collectStringLiterals(
   node: any,
   out: Array<{ value: string; start: number; end: number }>,
-  parent?: any,
-  enclosingCall?: any,
 ): boolean {
-  if (!node || typeof node !== 'object') return false
-  if (
-    node.type === 'StringLiteral' &&
-    typeof node.start === 'number' &&
-    typeof node.end === 'number'
-  ) {
-    // Never rewrite a literal that is already inside a translation or
-    // technical call. `{{ $t('hello') }}` must stay a single translation;
-    // replacing its literal would produce `$t($t(key))`. Walk up through
-    // conditionals etc. to the nearest enclosing call.
-    if (enclosingCall && isExcludedCall(enclosingCall)) return false
+  if (node.type === 'StringLiteral') {
     out.push({ value: node.value, start: node.start, end: node.end })
     return false
   }
-  if (node.type === 'TemplateLiteral' && Array.isArray(node.quasis)) {
-    // Template literals in `{{ }}` need per-quasi range mapping that
-    // parseExpression offsets cannot provide safely. Skip with caller-visible
-    // info instead of emitting wrong ranges.
-    return true
-  }
-  const nextCall =
-    node.type === 'CallExpression' || node.type === 'OptionalCallExpression' ? node : enclosingCall
+  if (node.type === 'TemplateLiteral') return true
   let foundTemplate = false
-  for (const value of Object.values(node)) {
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (collectStringLiterals(item, out, node, nextCall)) foundTemplate = true
-      }
-    } else if (value && typeof value === 'object' && 'type' in (value as object)) {
-      if (collectStringLiterals(value, out, node, nextCall)) foundTemplate = true
-    }
+  for (const child of renderedChildren(node)) {
+    if (collectStringLiterals(child, out)) foundTemplate = true
   }
   return foundTemplate
-}
-
-function isExcludedCall(node: any): boolean {
-  if (node?.type !== 'CallExpression' && node?.type !== 'OptionalCallExpression') return false
-  const name = calleeName(node.callee)
-  // Vue templates cannot prove which `t` binding is in scope, so treat bare
-  // translate-like names as translation calls (fail closed).
-  return isTranslationCalleeName(name) || isTechnicalCalleeName(name)
 }
 
 function addAttributeCandidate(

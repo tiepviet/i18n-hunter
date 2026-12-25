@@ -10,6 +10,17 @@
 ### Fixed
 
 - Template literals in Vue now generate `t('key', [name])`. The previous `{ 0: name }` form rendered blank in `vue-i18n`.
+- Comparison operands, member keys, conditions, class templates, notification options, and arguments of unknown functions are no longer translated. Ambiguous returned strings and `useState` arguments are reported instead.
+- Existing translation calls in JSX attributes are no longer wrapped a second time, and Vue `v-pre` subtrees are left alone.
+- Generated code never calls `t` where it is shadowed, not yet declared, or out of scope (parameter defaults, Vue compiler macros, async React components).
+- Bound Vue attributes keep valid quoting (`:title='ok ? "Yes" : "No"'`, `:title="'a = b'"`).
+- `catalog` extends the existing file in place: translation groups, dotted keys, flat catalogs, and empty objects survive, and a key that names an existing group is reported as a collision. `__proto__` keys cannot pollute `Object.prototype`.
+- Files that are not valid UTF-8 are rejected with `E_ENCODING` instead of being rewritten with replacement characters.
+- More than 1,000 informational diagnostics no longer mark a scan as failed.
+
+### Breaking
+
+- React/JS/TS transforms require `--experimental-react` (`experimentalReact` in the library API). `scan` is unchanged; `migrate` only reads Vue files by default.
 
 ## 0.2.0 - 2026-12-03
 

@@ -1,6 +1,7 @@
 import { parse } from '@babel/parser'
 import * as t from '@babel/types'
 import { traverse } from './babel-compat.js'
+import { isUsableAt, type ExistingBinding } from './binding-scope.js'
 import { HunterError } from './errors.js'
 import { parserPlugins } from './javascript-extractor.js'
 import { isJsxSourcePath, isTypeScriptSourcePath } from './path-policy.js'
@@ -37,6 +38,7 @@ export function planReactBindings(
     )
   }
   const bindings = new Map<string, string>()
+  const existing = new Map<string, ExistingBinding>()
   const hookRanges = new Set<string>()
   const allBindings = collectBindingNames(ast)
   let hasUseTranslationImport = false
@@ -95,7 +97,11 @@ export function planReactBindings(
               t.isObjectProperty(item) && t.isIdentifier(item.key, { name: 't' }),
           )
           if (property && t.isIdentifier(property.value))
-            bindings.set(component.id, property.value.name)
+            existing.set(component.id, {
+              name: property.value.name,
+              identifier: property.value,
+              declaredUntil: declarationEnd,
+            })
         }
         return
       }
@@ -116,14 +122,26 @@ export function planReactBindings(
         const component = components
           .filter((item) => declarationStart >= item.start && declarationEnd <= item.end)
           .sort((left, right) => right.start - left.start || left.end - right.end)[0]
-        if (component) bindings.set(component.id, id.name)
+        if (component)
+          existing.set(component.id, {
+            name: id.name,
+            identifier: id,
+            declaredUntil: declarationEnd,
+          })
       }
     },
   })
 
   let needsImport = false
   for (const component of components) {
-    if (bindings.has(component.id)) continue
+    const reusable = existing.get(component.id)
+    const offsets = findings
+      .filter((finding) => finding.component?.id === component.id)
+      .map((finding) => finding.range.start)
+    if (reusable && isUsableAt(ast, reusable, offsets)) {
+      bindings.set(component.id, reusable.name)
+      continue
+    }
     const name = allBindings.has('t') ? uniqueBindingName(allBindings) : 't'
     bindings.set(component.id, name)
     hookRanges.add(component.id)

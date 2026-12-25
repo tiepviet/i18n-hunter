@@ -42,6 +42,9 @@ export const userFacingVariableNames = new Set([
 
 export const notificationCallees = new Set(['toast', 'notify', 'notification', 'alert', 'message'])
 
+/** Notification option keys that hold text, on top of the user-facing variable names. */
+export const notificationTextKeys = new Set(['content', 'loading', 'success'])
+
 export const technicalCallees = new Set([
   'JSON',
   'axios',
@@ -234,6 +237,21 @@ export function configureTaxonomy(config: {
 
 export function isVisibleText(value: string): boolean {
   return /[\p{L}\p{N}]/u.test(value)
+}
+
+/**
+ * Text evidence required where the position alone proves nothing (returned
+ * strings, `useState` arguments): `'asc'` and `'flex items-center'` are logic,
+ * `'Active'` and `'Try again later'` are text.
+ */
+export function looksLikeProse(value: string): boolean {
+  const trimmed = value.trim()
+  return (
+    /^[A-Z][a-z]*[.!?…]?$/u.test(trimmed) ||
+    /^[A-Z].*\s/u.test(trimmed) ||
+    /\s.*[.!?…]$/u.test(trimmed) ||
+    /[^\p{ASCII}]/u.test(trimmed)
+  )
 }
 
 /**

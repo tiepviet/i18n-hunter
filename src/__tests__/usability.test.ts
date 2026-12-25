@@ -49,7 +49,9 @@ describe('practical usability', () => {
     report.findings[1].skip = true
     writeFileSync(path, JSON.stringify(report))
     const dry = io(root)
-    expect(await runCli(['apply', '--report', path, '--dry-run'], dry.io)).toBe(0)
+    expect(
+      await runCli(['apply', '--experimental-react', '--report', path, '--dry-run'], dry.io),
+    ).toBe(0)
     expect(dry.out()).toContain('Welcome back')
     expect(dry.out()).toMatch(/\+.*<button>Save changes<\/button>/u)
   })
@@ -62,10 +64,15 @@ describe('practical usability', () => {
     expect(await runCli(['scan', '--filename', 'report', '--format', 'json'], scan.io)).toBe(2)
     const path = join(root.root, 'i18n-reports/report.json')
     const strict = io(root)
-    expect(await runCli(['apply', '--report', path, '--dry-run'], strict.io)).toBe(1)
+    expect(
+      await runCli(['apply', '--experimental-react', '--report', path, '--dry-run'], strict.io),
+    ).toBe(1)
     const partial = io(root)
     expect(
-      await runCli(['apply', '--report', path, '--dry-run', '--allow-partial'], partial.io),
+      await runCli(
+        ['apply', '--experimental-react', '--report', path, '--dry-run', '--allow-partial'],
+        partial.io,
+      ),
     ).toBe(0)
     expect(partial.out()).toContain('src/App.tsx')
     expect(partial.out()).toContain('Skipped file(s): src/Legacy.tsx')
@@ -156,17 +163,19 @@ describe('practical usability', () => {
     root.write('src/App.tsx', mixedApp)
     root.write('src/Legacy.tsx', legacy)
     const dry = io(root)
-    expect(await runCli(['migrate', '--dry-run'], dry.io)).toBe(0)
+    expect(await runCli(['migrate', '--experimental-react', '--dry-run'], dry.io)).toBe(0)
     expect(dry.out()).toContain('Dry run')
     expect(existsSync(join(root.root, 'locales/en.json'))).toBe(false)
 
     const real = io(root)
-    expect(await runCli(['migrate'], real.io)).toBe(0)
+    expect(await runCli(['migrate', '--experimental-react'], real.io)).toBe(0)
     expect(real.out()).toContain('Catalog:')
     expect(real.err()).toContain('E_UNSUPPORTED_TRANSFORM')
     expect(readFileSync(join(root.root, 'src/App.tsx'), 'utf8')).toContain('t(')
     expect(readFileSync(join(root.root, 'src/Legacy.tsx'), 'utf8')).toContain('Old panel title')
-    expect(readFileSync(join(root.root, 'locales/en.json'), 'utf8')).not.toContain('src_Legacy')
+    expect(readFileSync(join(root.root, 'locales/en.json'), 'utf8')).not.toContain(
+      'Old panel title',
+    )
   })
 
   it('migrate writes readable keys and the source text, and keeps the report redacted', async () => {
@@ -183,7 +192,7 @@ export const App = ({ name }: { name: string }) => {
 `,
     )
     const context = io(root)
-    expect(await runCli(['migrate'], context.io)).toBe(0)
+    expect(await runCli(['migrate', '--experimental-react'], context.io)).toBe(0)
     expect(readFileSync(join(root.root, 'src/App.tsx'), 'utf8')).toContain('.home_me_x_com')
     const catalog = readFileSync(join(root.root, 'locales/en.json'), 'utf8')
     expect(catalog).toContain('"Hello {{0}}!"')
@@ -218,7 +227,7 @@ const title = \`Hello \${name} {ok}\`
     root.write('src/App.tsx', mixedApp)
     root.write('locales/en.json', '{"src":{"btn":{"save_changes":"Save it"}}}')
     const context = io(root)
-    expect(await runCli(['migrate'], context.io)).toBe(0)
+    expect(await runCli(['migrate', '--experimental-react'], context.io)).toBe(0)
     expect(context.err()).toContain('src.btn.save_changes keeps its existing, different text')
     expect(readFileSync(join(root.root, 'locales/en.json'), 'utf8')).toContain('Save it')
   })
@@ -227,7 +236,7 @@ const title = \`Hello \${name} {ok}\`
     const root = temp()
     root.write('src/App.tsx', mixedApp)
     root.write('i18n-hunter.config.json', '{"readableKeys":false}')
-    expect(await runCli(['migrate'], io(root).io)).toBe(0)
+    expect(await runCli(['migrate', '--experimental-react'], io(root).io)).toBe(0)
     expect(readFileSync(join(root.root, 'src/App.tsx'), 'utf8')).toMatch(/\.u_[0-9a-f]{20}/u)
   })
 })

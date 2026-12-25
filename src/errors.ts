@@ -1,6 +1,7 @@
 export type HunterErrorCode =
   | 'E_APPLY_FAILED'
   | 'E_CLEAN_FAILED'
+  | 'E_ENCODING'
   | 'E_FILE_LIMIT'
   | 'E_INTERRUPTED'
   | 'E_INVALID_INPUT'

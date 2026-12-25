@@ -1,6 +1,6 @@
 # i18n-hunter
 
-> AST-based hardcoded-string detection and transactional source transformation for Vue and React.
+> AST-based hardcoded-string detection and transactional migration of existing Vue apps to `vue-i18n`. React scanning is supported; React transforms are experimental.
 
 [![npm version](https://img.shields.io/npm/v/i18n-hunter)](https://www.npmjs.com/package/i18n-hunter)
 [![Node](https://img.shields.io/badge/node-%3E%3D20.19-brightgreen)](https://nodejs.org)
@@ -74,6 +74,7 @@ npx i18n-hunter rollback
 npx i18n-hunter clean --yes
 
 # One-step alternative for a first pass: scan + partial apply + catalog.
+# Vue files only; add --experimental-react to include React/JS/TS sources.
 npx i18n-hunter migrate
 ```
 
@@ -205,6 +206,10 @@ The state directory is never treated as source: `scan` excludes it and `apply` r
 - `React.useTranslation()` namespaced hooks are recognized
 
 Class components, plain utility modules, React render functions outside a component scope, and Vue Options API script strings are reported as unsupported rather than transformed with an unsafe hook. Strict `apply` lists every unsupported finding (`file:line (transform)`); `apply --allow-partial` transforms the rest. Vue Options API template-only findings do not require a script binding and are transformable.
+
+Only strings in a rendered position are extracted. Comparison operands, member keys, conditions, and arguments of unknown functions are never translated. Returned strings and `useState` arguments that may be logic (`'asc'`, `'idle'`) stay unchanged and are listed as informational diagnostics.
+
+React, JS, and TS sources are scanned but transformed only with `--experimental-react`; without it, `apply` refuses reports that contain them (or skips them with `--allow-partial`) and `migrate` ignores those files. Source files must be valid UTF-8.
 
 Custom component props and variables are recognized by convention (names ending in `-label`, `-title`, `-text`, `-message`, `-description`, `-placeholder`, `-tooltip`, `-hint`, or their camelCase equivalents); ID/reference-like names are excluded. Additional names and i18n modules/hooks can be configured in `i18n-hunter.config.json`.
 

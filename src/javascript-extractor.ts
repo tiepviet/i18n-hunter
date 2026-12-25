@@ -10,8 +10,10 @@ import {
   isUserFacingVariable,
   isTranslationCalleeName,
   isVisibleText,
+  looksLikeProse,
   normalizeAttributeName,
   notificationCallees,
+  notificationTextKeys,
   translationBindingKeys,
   translationHookNames,
   translationModules,
@@ -19,6 +21,7 @@ import {
 import { createSourceIndex, positionAt, trimRange, type SourceIndex } from './source-range.js'
 import type {
   ComponentContext,
+  Diagnostic,
   ExtractedCandidate,
   FindingCategory,
   NotificationType,
@@ -71,6 +74,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
   }
 
   const candidates: ExtractedCandidate[] = []
+  const diagnostics: Diagnostic[] = []
   const componentMap = new Map<t.Node, ComponentContext>()
   collectReactComponents(ast, startOffset, componentMap, extractionOptions.content)
   const translationBindings = detectTranslationBindings(ast)
@@ -94,6 +98,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         componentMap,
         vueComponent,
         translationBindings,
+        diagnostics,
       )
       if (candidate) candidates.push(candidate)
     },
@@ -106,6 +111,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         componentMap,
         vueComponent,
         translationBindings,
+        diagnostics,
       )
       if (candidate) candidates.push(candidate)
     },
@@ -114,7 +120,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
   candidates.sort(
     (left, right) => left.range.start - right.range.start || left.range.end - right.range.end,
   )
-  return { candidates, diagnostics: [] }
+  return { candidates, diagnostics }
 }
 
 export function parserPlugins(
@@ -147,6 +153,7 @@ function createStringLiteralCandidate(
   componentMap: Map<t.Node, ComponentContext>,
   vueComponent: ComponentContext | undefined,
   translationBindings: Set<string>,
+  diagnostics: Diagnostic[],
 ): ExtractedCandidate | undefined {
   const node = path.node
   if (typeof node.start !== 'number' || typeof node.end !== 'number') return undefined
@@ -155,48 +162,24 @@ function createStringLiteralCandidate(
   if (path.parentPath.isTSTypeAnnotation() || path.parentPath.isTSLiteralType()) return undefined
   if (path.parentPath.isObjectProperty({ computed: false }) && path.key === 'key') return undefined
 
-  const jsxAttribute = path.findParent((parent) => parent.isJSXAttribute())
-  if (jsxAttribute?.isJSXAttribute()) {
-    if (!t.isJSXIdentifier(jsxAttribute.node.name)) return undefined
-    const rawName = jsxAttribute.node.name.name
-    const attributeName = normalizeAttributeName(rawName)
-    if (!isUserFacingAttribute(attributeName) || isTechnicalValue(node.value)) return undefined
-    return createCandidate({
-      node,
-      value: node.value,
-      raw: options.content.slice(node.start, node.end),
-      options,
-      startOffset,
-      context: `attribute:${attributeName}`,
-      category: 'label',
-      transform: 'react-jsx-attribute',
-      component: findComponent(path, componentMap, vueComponent),
-    })
+  if (!isVisibleText(node.value) || isTechnicalValue(node.value)) return undefined
+  const usage = classifyUsage(path, translationBindings)
+  if (!usage) return undefined
+  if (isAmbiguous(usage, node.value)) {
+    diagnostics.push(ambiguousDiagnostic(node.start, options, startOffset))
+    return undefined
   }
 
-  const ancestorCalls = collectAncestorCalls(path)
-  const nearestCall = ancestorCalls[0]
-  if (ancestorCalls.some((call) => isTranslationCall(call, translationBindings))) return undefined
-
-  const notification = findNearestNotification(ancestorCalls)
-  const variable = userFacingVariableFromPath(path)
-  // Walk all ancestors: `console.log(foo('hello'))` is technical via the outer
-  // call even though the nearest callee is `foo`. Technical wins over
-  // notification (fail-closed: never extract logging/storage strings).
-  if (ancestorCalls.some((call) => isTechnicalCallee(call.node.callee))) return undefined
-  const jsxExpression = path.findParent((parent) => parent.isJSXExpressionContainer()) !== null
-
-  const context = notification
-    ? `notification:${notification}`
-    : variable
-      ? `variable:${variable}`
-      : jsxExpression
+  const nearestCall = collectAncestorCalls(path)[0]
+  const context =
+    usage.kind === 'attribute' || usage.kind === 'notification' || usage.kind === 'variable'
+      ? `${usage.kind}:${usage.name}`
+      : usage.kind === 'jsx'
         ? 'jsx-expression'
         : nearestCall
           ? `call:${calleeName(nearestCall.node.callee).toLowerCase()}`
           : 'script'
-  const isUserFacing = Boolean(notification || variable || isReturnString(path) || jsxExpression)
-  if (!isUserFacing || !isVisibleText(node.value) || isTechnicalValue(node.value)) return undefined
+  const notification = usage.kind === 'notification' ? usage.name : undefined
 
   return createCandidate({
     node,
@@ -205,12 +188,16 @@ function createStringLiteralCandidate(
     options,
     startOffset,
     context,
-    category: categoryForContext(context, node.value),
+    category: usage.kind === 'attribute' ? 'label' : categoryForContext(context, node.value),
     transform:
-      jsxExpression && !notification && !variable ? 'react-expression-string' : 'script-string',
-    component: findComponent(path, componentMap, vueComponent),
-    isNotification: Boolean(notification),
-    notificationType: notification ?? undefined,
+      usage.kind === 'attribute'
+        ? 'react-jsx-attribute'
+        : usage.kind === 'jsx'
+          ? 'react-expression-string'
+          : 'script-string',
+    component: findComponent(path, startOffset, componentMap, vueComponent),
+    isNotification: usage.kind === 'attribute' ? undefined : Boolean(notification),
+    notificationType: notification,
   })
 }
 
@@ -221,6 +208,7 @@ function createTemplateLiteralCandidate(
   componentMap: Map<t.Node, ComponentContext>,
   vueComponent: ComponentContext | undefined,
   translationBindings: Set<string>,
+  diagnostics: Diagnostic[],
 ): ExtractedCandidate | undefined {
   const node = path.node
   if (typeof node.start !== 'number' || typeof node.end !== 'number') return undefined
@@ -235,18 +223,17 @@ function createTemplateLiteralCandidate(
   const value = renderTemplateLiteral(node)
   if (!isVisibleText(value) || isTechnicalValue(value)) return undefined
 
-  const ancestorCalls = collectAncestorCalls(path)
-  if (ancestorCalls.some((call) => isTranslationCall(call, translationBindings))) return undefined
-  if (ancestorCalls.some((call) => isTechnicalCallee(call.node.callee))) return undefined
-  const notification = findNearestNotification(ancestorCalls)
-  const variable = userFacingVariableFromPath(path)
-  const jsxExpression = path.findParent((parent) => parent.isJSXExpressionContainer()) !== null
-  if (!notification && !variable && !jsxExpression && !isReturnString(path)) return undefined
-  const context = notification
-    ? `notification:${notification}`
-    : variable
-      ? `variable:${variable.toLowerCase()}`
-      : jsxExpression
+  const usage = classifyUsage(path, translationBindings)
+  if (!usage) return undefined
+  if (isAmbiguous(usage, value)) {
+    diagnostics.push(ambiguousDiagnostic(node.start, options, startOffset))
+    return undefined
+  }
+  const notification = usage.kind === 'notification' ? usage.name : undefined
+  const context =
+    usage.kind === 'notification' || usage.kind === 'variable'
+      ? `${usage.kind}:${usage.name.toLowerCase()}`
+      : usage.kind === 'jsx' || usage.kind === 'attribute'
         ? 'jsx-expression'
         : 'script-template'
 
@@ -259,10 +246,107 @@ function createTemplateLiteralCandidate(
     context,
     category: notification ? 'notification' : categoryForContext(context, value),
     transform: node.expressions.length === 0 ? 'script-string' : 'script-template',
-    component: findComponent(path, componentMap, vueComponent),
+    component: findComponent(path, startOffset, componentMap, vueComponent),
     isNotification: Boolean(notification),
-    notificationType: notification ?? undefined,
+    notificationType: notification,
   })
+}
+
+type StringUsage =
+  | { kind: 'attribute' | 'variable'; name: string }
+  | { kind: 'notification'; name: NotificationType; argument: boolean }
+  | { kind: 'jsx' | 'return' | 'state' }
+
+/**
+ * Child nodes whose value becomes the value of `node`. Every other position
+ * (comparison operands, member keys, call arguments, conditions) is logic, and
+ * translating a string there changes program behaviour.
+ */
+export function renderedChildren(node: t.Node): t.Node[] {
+  if (t.isConditionalExpression(node)) return [node.consequent, node.alternate]
+  if (t.isLogicalExpression(node))
+    return node.operator === '&&' ? [node.right] : [node.left, node.right]
+  if (t.isBinaryExpression(node, { operator: '+' })) return [node.left, node.right]
+  if (t.isSequenceExpression(node)) return node.expressions.slice(-1)
+  if (
+    t.isParenthesizedExpression(node) ||
+    t.isTSAsExpression(node) ||
+    t.isTSSatisfiesExpression(node) ||
+    t.isTSNonNullExpression(node)
+  )
+    return [node.expression]
+  return []
+}
+
+function classifyUsage(path: NodePath<t.Node>, bindings: Set<string>): StringUsage | undefined {
+  let root = path
+  while (root.parentPath && renderedChildren(root.parentPath.node).includes(root.node))
+    root = root.parentPath
+  const parent = root.parentPath
+
+  const container = parent?.isJSXExpressionContainer() ? parent.parentPath : parent
+  if (container?.isJSXAttribute()) {
+    if (!t.isJSXIdentifier(container.node.name)) return undefined
+    const name = normalizeAttributeName(container.node.name.name)
+    return isUserFacingAttribute(name) ? { kind: 'attribute', name } : undefined
+  }
+
+  const calls = collectAncestorCalls(path)
+  // Walk all ancestors: `console.log(foo('hello'))` is technical via the outer
+  // call even though the nearest callee is `foo`. Technical wins over
+  // notification (fail-closed: never extract logging/storage strings).
+  if (
+    calls.some((call) => isTranslationCall(call, bindings) || isTechnicalCallee(call.node.callee))
+  )
+    return undefined
+
+  const notification = calls[0] ? getNotificationType(calls[0].node.callee) : null
+  if (notification) {
+    if (parent?.node === calls[0]!.node)
+      return { kind: 'notification', name: notification, argument: true }
+    if (
+      parent?.isObjectProperty({ computed: false }) &&
+      t.isIdentifier(parent.node.key) &&
+      (isUserFacingVariable(parent.node.key.name) || notificationTextKeys.has(parent.node.key.name))
+    )
+      return { kind: 'notification', name: notification, argument: false }
+  }
+
+  const enclosingJsx = path.findParent((item) => item.isJSXAttribute() || item.isJSXElement())
+  if (enclosingJsx?.isJSXAttribute()) return undefined
+
+  const variable = userFacingVariableFromPath(path)
+  if (variable) return { kind: 'variable', name: variable }
+  if (parent?.isJSXExpressionContainer()) return { kind: 'jsx' }
+  if (path.parentPath?.isCallExpression()) {
+    const callee = calleeName(path.parentPath.node.callee)
+    if (callee === 'useState' || callee.endsWith('.useState')) return { kind: 'state' }
+  }
+  return isReturnString(path) ? { kind: 'return' } : undefined
+}
+
+function isAmbiguous(usage: StringUsage, value: string): boolean {
+  if (usage.kind === 'return' || usage.kind === 'state') return !looksLikeProse(value)
+  // `notify('success', 'Saved')`: a bare lowercase token is an option, not text.
+  return usage.kind === 'notification' && usage.argument && /^[a-z][\w-]*$/u.test(value.trim())
+}
+
+function ambiguousDiagnostic(
+  start: number,
+  options: JavaScriptExtractionOptions,
+  startOffset: number,
+): Diagnostic {
+  const position = (options.lineIndex ?? createSourceIndex(options.fullSource)).positionAt(
+    startOffset + start,
+  )
+  return {
+    severity: 'info',
+    code: 'E_UNSUPPORTED_TRANSFORM',
+    message: 'String may be text or logic; left unchanged for manual review',
+    filePath: options.filePath,
+    lineNumber: position.line,
+    columnNumber: position.column,
+  }
 }
 
 function createJsxTextCandidate(
@@ -297,7 +381,7 @@ function createJsxTextCandidate(
     context,
     category: categoryForContext(context, value),
     transform: 'react-jsx-text',
-    component: findComponent(path, componentMap),
+    component: findComponent(path, startOffset, componentMap),
   })
 }
 
@@ -553,16 +637,44 @@ function createVueComponentContext(
 
 function findComponent(
   path: NodePath,
+  startOffset: number,
   componentMap: Map<t.Node, ComponentContext>,
   fallback?: ComponentContext,
 ): ComponentContext | undefined {
+  const start = startOffset + (path.node.start ?? 0)
   let current: NodePath | null = path
   while (current) {
     const component = componentMap.get(current.node)
-    if (component) return component
+    if (component) {
+      // A hook declared in the body is not in scope for parameter defaults, and
+      // async (server) components cannot call hooks at all.
+      const canUseHook = start >= component.bodyStart && !(current.node as t.Function).async
+      return canUseHook ? component : undefined
+    }
     current = current.parentPath
   }
-  return fallback
+  return isInsideVueMacro(path) ? undefined : fallback
+}
+
+const vueMacros = new Set([
+  'defineProps',
+  'withDefaults',
+  'defineEmits',
+  'defineModel',
+  'defineOptions',
+  'defineSlots',
+])
+
+/** Compiler macros are hoisted out of `setup()`, so they cannot reference `t`. */
+function isInsideVueMacro(path: NodePath): boolean {
+  const isMacro = (node: t.Node | null | undefined): boolean =>
+    t.isCallExpression(node) && vueMacros.has(calleeName(node.callee))
+  return (
+    path.findParent(
+      (parent) =>
+        isMacro(parent.node) || (parent.isVariableDeclarator() && isMacro(parent.node.init)),
+    ) !== null
+  )
 }
 
 function detectTranslationBindings(ast: t.File): Set<string> {
@@ -662,16 +774,6 @@ function collectAncestorCalls(path: NodePath): Array<NodePath<t.CallExpression>>
   return calls
 }
 
-function findNearestNotification(
-  calls: Array<NodePath<t.CallExpression>>,
-): NotificationType | null {
-  for (const call of calls) {
-    const type = getNotificationType(call.node.callee)
-    if (type) return type
-  }
-  return null
-}
-
 function isTechnicalCallee(callee: t.Expression | t.V8IntrinsicIdentifier): boolean {
   return isTechnicalCalleeName(calleeName(callee))
 }
@@ -687,11 +789,7 @@ function userFacingVariableFromPath(path: NodePath<t.Node>): string | undefined 
   if (parent?.isObjectProperty() && t.isIdentifier(parent.node.key) && !parent.node.computed) {
     return isUserFacingVariable(parent.node.key.name) ? parent.node.key.name : undefined
   }
-  // `useState('...')`, `useState<string>('...')`, param defaults `f(x = 'hi')`.
-  if (parent?.isCallExpression()) {
-    const callee = calleeName(parent.node.callee)
-    if (callee === 'useState' || callee.endsWith('.useState')) return 'text'
-  }
+  // Param defaults `f(title = 'Hi')`.
   if (parent?.isAssignmentPattern()) {
     const left = parent.node.left
     if (t.isIdentifier(left) && isUserFacingVariable(left.name)) return left.name
