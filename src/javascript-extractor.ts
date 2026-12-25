@@ -4,8 +4,11 @@ import * as t from '@babel/types'
 import { generate, traverse } from './babel-compat.js'
 import {
   categoryForContext,
+  isClassList,
+  isNotifierCallee,
   isTechnicalCalleeName,
   isTechnicalValue,
+  isUserFacingAttribute,
   isUserFacingVariable,
   isTranslationCalleeName,
   isVisibleText,
@@ -93,6 +96,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
   const diagnostics: Diagnostic[] = []
   const translationBindings = detectTranslationBindings(ast)
   const notificationBindings = detectNotificationBindings(ast)
+  const validatorBindings = detectValidatorBindings(ast)
   const vueComponent = createVueComponentContext(
     extractionOptions,
     startOffset,
@@ -108,6 +112,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         vueComponent,
         translationBindings,
         notificationBindings,
+        validatorBindings,
         diagnostics,
       )
       if (candidate) candidates.push(candidate)
@@ -121,6 +126,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         vueComponent,
         translationBindings,
         notificationBindings,
+        validatorBindings,
         diagnostics,
       )
       if (candidate) candidates.push(candidate)
@@ -163,6 +169,7 @@ function createStringLiteralCandidate(
   vueComponent: ComponentContext | undefined,
   translationBindings: Set<string>,
   notificationBindings: Set<string>,
+  validatorBindings: Set<string>,
   diagnostics: Diagnostic[],
 ): ExtractedCandidate | undefined {
   const node = path.node
@@ -172,8 +179,9 @@ function createStringLiteralCandidate(
   if (path.parentPath.isTSTypeAnnotation() || path.parentPath.isTSLiteralType()) return undefined
   if (path.parentPath.isObjectProperty({ computed: false }) && path.key === 'key') return undefined
 
-  if (!isVisibleText(node.value) || isTechnicalValue(node.value)) return undefined
-  const usage = classifyUsage(path, translationBindings, notificationBindings)
+  if (!isVisibleText(node.value) || isTechnicalValue(node.value) || isClassList(node.value))
+    return undefined
+  const usage = classifyUsage(path, translationBindings, notificationBindings, validatorBindings)
   if (!usage) return undefined
   if (isAmbiguous(usage, node.value)) {
     diagnostics.push(ambiguousDiagnostic(node.start, options, startOffset))
@@ -213,6 +221,7 @@ function createTemplateLiteralCandidate(
   vueComponent: ComponentContext | undefined,
   translationBindings: Set<string>,
   notificationBindings: Set<string>,
+  validatorBindings: Set<string>,
   diagnostics: Diagnostic[],
 ): ExtractedCandidate | undefined {
   const node = path.node
@@ -226,9 +235,9 @@ function createTemplateLiteralCandidate(
   )
   if (!hasLiteralText) return undefined
   const value = renderTemplateLiteral(node)
-  if (!isVisibleText(value) || isTechnicalValue(value)) return undefined
+  if (!isVisibleText(value) || isTechnicalValue(value) || isClassList(value)) return undefined
 
-  const usage = classifyUsage(path, translationBindings, notificationBindings)
+  const usage = classifyUsage(path, translationBindings, notificationBindings, validatorBindings)
   if (!usage) return undefined
   if (isAmbiguous(usage, value)) {
     diagnostics.push(ambiguousDiagnostic(node.start, options, startOffset))
@@ -257,10 +266,14 @@ function createTemplateLiteralCandidate(
   })
 }
 
+/** `loose`: the position suggests text without proving it, so the value must read like text. */
 type StringUsage =
-  | { kind: 'variable' | 'reactive'; name: string }
-  | { kind: 'notification'; name: NotificationType; argument: boolean }
+  | { kind: 'variable'; name: string; loose: boolean }
+  | { kind: 'reactive'; name: string }
+  | { kind: 'notification'; name: NotificationType; argument: boolean; loose?: boolean }
   | { kind: 'return' }
+  /** Template literal returned by an arrow function, where generated code is common. */
+  | { kind: 'line' }
 
 /**
  * Child nodes whose value becomes the value of `node`. Every other position
@@ -287,6 +300,7 @@ function classifyUsage(
   path: NodePath<t.Node>,
   bindings: Set<string>,
   notificationBindings: Set<string>,
+  validatorBindings: Set<string>,
 ): StringUsage | undefined {
   let root = path
   while (root.parentPath && renderedChildren(root.parentPath.node).includes(root.node))
@@ -316,8 +330,26 @@ function classifyUsage(
       return { kind: 'notification', name: notification, argument: false }
   }
 
-  const variable = userFacingVariableFromPath(path)
-  if (variable) return { kind: 'variable', name: variable }
+  if (
+    calls[0] &&
+    parent?.node === calls[0].node &&
+    isNotifierCallee(calleeName(calls[0].node.callee))
+  )
+    return { kind: 'notification', name: 'info', argument: true, loose: true }
+  if (isValidationMessage(root, validatorBindings) || isRenderedChild(root))
+    return { kind: 'return' }
+
+  const variable = userFacingVariableFromPath(root)
+  if (variable) {
+    const object = parent?.parentPath?.node
+    if (
+      t.isObjectExpression(object) &&
+      t.isStringLiteral(path.node) &&
+      namesDataField(object, variable, path.node.value)
+    )
+      return undefined
+    return { kind: 'variable', name: variable, loose: root !== path || variable === 'header' }
+  }
   const reactive = reactiveTextTarget(root)
   if (reactive) {
     const isText = !t.isStringLiteral(path.node) || looksLikeProse(path.node.value)
@@ -325,14 +357,32 @@ function classifyUsage(
       ? { kind: 'reactive', name: reactive }
       : undefined
   }
-  return isReturnString(path) ? { kind: 'return' } : undefined
+  if (!isReturnValue(root)) return undefined
+  const isLine = t.isTemplateLiteral(path.node) && parent?.isArrowFunctionExpression()
+  return { kind: isLine ? 'line' : 'return' }
 }
 
 function isAmbiguous(usage: StringUsage, value: string): boolean {
-  if (usage.kind === 'reactive') return !isUserFacingVariable(usage.name) || !looksLikeProse(value)
-  if (usage.kind === 'return') return !looksLikeProse(value)
-  // `notify('success', 'Saved')`: a bare lowercase token is an option, not text.
-  return usage.kind === 'notification' && usage.argument && /^[a-z][\w-]*$/u.test(value.trim())
+  switch (usage.kind) {
+    case 'variable':
+      return usage.loose && !looksLikeProse(value)
+    case 'reactive':
+      return !isUserFacingVariable(usage.name) || !looksLikeProse(value)
+    case 'return':
+      return !looksLikeProse(value)
+    case 'line':
+      return !looksLikeProse(value) || looksLikeCommand(value)
+    case 'notification':
+      if (usage.loose) return !looksLikeProse(value)
+      // `notify('success', 'Saved')`: a bare lowercase token is an option, not text.
+      return usage.argument && /^[a-z][\w-]*$/u.test(value.trim())
+  }
+}
+
+/** `RUN ${line}`, `ENV ${key}=${value}`, or an indented config line, rather than a sentence. */
+function looksLikeCommand(value: string): boolean {
+  const text = value.replace(/\$\{[^}]*\}/gu, '0')
+  return /^[A-Z]{2,}\b/u.test(text) || !/^\S.*\s\S*\p{L}{2}/u.test(text)
 }
 
 function ambiguousDiagnostic(
@@ -581,8 +631,12 @@ function userFacingVariableFromPath(path: NodePath<t.Node>): string | undefined 
   if (parent?.isAssignmentExpression() && t.isIdentifier(parent.node.left)) {
     return isUserFacingVariable(parent.node.left.name) ? parent.node.left.name : undefined
   }
-  if (parent?.isObjectProperty() && t.isIdentifier(parent.node.key) && !parent.node.computed) {
-    return isUserFacingVariable(parent.node.key.name) ? parent.node.key.name : undefined
+  if (parent?.isObjectProperty() && parent.node.value === path.node) {
+    const name = propertyName(parent.node)
+    if (name === undefined) return undefined
+    if (name === 'header' || isUserFacingVariable(name)) return name
+    // Quoted attribute names in render functions: `h(Box, { 'aria-label': '…' })`.
+    return name.includes('-') && isUserFacingAttribute(name) ? name : undefined
   }
   // Param defaults `f(title = 'Hi')`.
   if (parent?.isAssignmentPattern()) {
@@ -626,12 +680,77 @@ function reactiveTextTarget(root: NodePath<t.Node>): string | undefined {
   return undefined
 }
 
-function isReturnString(path: NodePath<t.Node>): boolean {
-  const parent = path.parentPath
-  // Only a directly returned string counts. `return { foo: 'hi' }` is not
-  // evidence the value is user-facing; the object key determines that.
-  if (parent?.isReturnStatement()) return parent.node.argument === path.node
-  return false
+/** The value a function returns; `return { foo: 'hi' }` does not count, its key decides. */
+function isReturnValue(root: NodePath<t.Node>): boolean {
+  const parent = root.parentPath
+  if (parent?.isReturnStatement()) return true
+  return Boolean(parent?.isArrowFunctionExpression() && parent.node.body === root.node)
+}
+
+const validatorModules = /^(?:@?valibot|yup|zod)(?:\/|$)/u
+const messageFirstRules =
+  /^(?:boolean|date|datetime|email|int|integer|nonempty|number|required|string|typeError|url|uuid)$/u
+
+function detectValidatorBindings(ast: t.File): Set<string> {
+  const names = new Set<string>()
+  for (const statement of ast.program.body)
+    if (t.isImportDeclaration(statement) && validatorModules.test(statement.source.value))
+      for (const specifier of statement.specifiers) names.add(specifier.local.name)
+  return names
+}
+
+/** `z.string().min(8, '…')`, `yup.string().required('…')`, and `callback(new Error('…'))`. */
+function isValidationMessage(root: NodePath<t.Node>, validatorBindings: Set<string>): boolean {
+  const parent = root.parentPath
+  if (parent?.isNewExpression()) {
+    const outer = parent.parentPath
+    return (
+      t.isIdentifier(parent.node.callee, { name: 'Error' }) &&
+      outer?.isCallExpression() === true &&
+      t.isIdentifier(outer.node.callee, { name: 'callback' })
+    )
+  }
+  if (!parent?.isCallExpression() || !t.isMemberExpression(parent.node.callee)) return false
+  const { property } = parent.node.callee
+  let head: t.Node = parent.node.callee
+  while (t.isMemberExpression(head) || t.isCallExpression(head))
+    head = t.isMemberExpression(head) ? head.object : head.callee
+  if (!t.isIdentifier(head) || !validatorBindings.has(head.name)) return false
+  return root.key !== 0 || (t.isIdentifier(property) && messageFirstRules.test(property.name))
+}
+
+/** `h('div', { class: 'right' }, 'Amount')` */
+function isRenderedChild(root: NodePath<t.Node>): boolean {
+  const parent = root.parentPath
+  return (
+    parent?.isCallExpression() === true &&
+    t.isIdentifier(parent.node.callee, { name: 'h' }) &&
+    root.key !== 0
+  )
+}
+
+/** Name of a static object key, quoted or not. */
+export function propertyName(property: t.ObjectProperty): string | undefined {
+  if (t.isStringLiteral(property.key)) return property.key.value
+  return !property.computed && t.isIdentifier(property.key) ? property.key.name : undefined
+}
+
+/**
+ * True when `value` names a field of the data instead of being text:
+ * `{ children: 'children', label: 'name' }` (tree and select props), `label: 'deptName'`.
+ */
+export function namesDataField(object: t.ObjectExpression, key: string, value: string): boolean {
+  if (/^[a-z]{2,}(?:[A-Z][a-z]+)+$|^[a-z]+(?:_[a-z]+)+$/u.test(value)) return true
+  if (!/^[a-z]\w*$/u.test(value)) return false
+  return (
+    value === key ||
+    object.properties.some(
+      (property) =>
+        t.isObjectProperty(property) &&
+        t.isStringLiteral(property.value) &&
+        property.value.value === propertyName(property),
+    )
+  )
 }
 
 export function calleeName(callee: t.Expression | t.V8IntrinsicIdentifier): string {

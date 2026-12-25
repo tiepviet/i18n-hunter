@@ -1,253 +1,99 @@
 # i18n-hunter
 
-> AST-based hardcoded-string detection and transactional migration of existing Vue apps to `vue-i18n`.
+> Move an existing Vue app to `vue-i18n`: find hardcoded text, replace it with translation calls, and roll back if needed.
 
 [![npm version](https://img.shields.io/npm/v/i18n-hunter)](https://www.npmjs.com/package/i18n-hunter)
 [![Node](https://img.shields.io/badge/node-%3E%3D20.19-brightgreen)](https://nodejs.org)
 
-## Current release
+```diff
+ <script setup>
++import { useI18n } from 'vue-i18n'
++const { t } = useI18n()
+-const save = () => ElMessage.success('Changes saved')
++const save = () => ElMessage.success(t('src.profile.notify.changes_saved'))
+ </script>
 
-`0.2.x` is a safety-focused pre-1.0 release. Reports use schema version 2 and legacy `0.1.x` reports must be regenerated before they can be applied.
+ <template>
+-  <h1>Hello {{ user.name }}, welcome back</h1>
++  <h1>{{ $t('src.profile.lbl.hello_user_name_welcome_back', [user.name]) }}</h1>
+-  <input placeholder="Search orders" />
++  <input :placeholder="$t('src.profile.lbl.search_orders')" />
+ </template>
+```
 
-The tool deliberately fails closed when it cannot prove that a source path, key, report, transformation, backup, or rollback is safe.
+The source text goes into `locales/en.json`, ready for translators.
 
-## Features
+## Quick start
 
-- Vue SFC and script AST extraction with exact UTF-16 source ranges
-- Existing i18n calls and technical strings are excluded
-- Collision-resistant keys; readable in `migrate`, opaque by default in `scan` reports
-- Canonical JSON reports; Markdown is derived from the same findings
-- Source values are redacted by default
-- `useI18n` injection in `<script setup>`, reusing a binding that already exists
-- Pre-apply source hash and slice verification
-- Generated Vue source is compiled before writing
-- Recoverable, locked multi-file transactions with immutable backups
-- Transaction-chain rollback and fail-closed cleanup
-- Strict Node.js 20.19+ package with optional Vue compiler peers
-
-## Installation
+Set up [`vue-i18n`](https://vue-i18n.intlify.dev/) (or `@nuxtjs/i18n`) in your app first, and commit your work. Other libraries, such as `i18next-vue`, are not supported. Then:
 
 ```bash
 npm install --save-dev i18n-hunter @vue/compiler-sfc @vue/compiler-dom
+
+npx i18n-hunter migrate --dry-run   # check the project and write a report; no source file changes
+npx i18n-hunter migrate             # change .vue files and fill locales/en.json
+npx i18n-hunter rollback            # undo the changes to .vue files
 ```
 
-The target project must already use `vue-i18n` if the generated code should run. Source transformation and locale-catalog extension are separate, opt-in steps. `migrate` fills the catalog with your source text; `catalog` writes empty placeholders. Translations are never inferred.
+`migrate` scans `src`. For Nuxt 4 use `--path app`. Use `--locale` if your source text is not English. Load the catalog in your i18n setup, or the app shows keys instead of text.
 
-## Workflow
+To review each string and choose keys yourself, use `scan`, `review`, and `apply`: see the [command reference](docs/commands.md).
 
-```bash
-# 1. Scan src (default). Reports redact extracted values by default.
-npx i18n-hunter scan
+## Accuracy
 
-# Include source values when local review requires them.
-npx i18n-hunter scan --include-values
+On five open-source Vue and Nuxt projects, it found 94% of the 6,848 strings we counted in `.vue` files, from 76% in a chart-heavy dashboard to 98% in a Nuxt UI app. In a random sample of 500 findings, 1 was not text. See [how this was measured](docs/accuracy.md).
 
-# Opt in to readable, value-derived key segments as well.
-npx i18n-hunter scan --include-values --readable-keys
+Review the result before you commit. The tool prefers to leave a string alone when it may be program logic.
 
-# 2. Review findings with source values, even from redacted reports.
-npx i18n-hunter review --report ./i18n-reports/<report>.json
+## What it handles
 
-# 3. Edit suggestedKey values in the v2 JSON report, or set "skip": true
-#    on any finding that should stay untouched.
+| Code                                                                      | Result                            |
+| ------------------------------------------------------------------------- | --------------------------------- |
+| Templates: text, attributes, component props, `{{ }}`, `v-text`, tooltips | Rewritten                         |
+| `<script setup>`: labels, messages, notifications, validation rules       | Rewritten                         |
+| Options API scripts, `.ts` and `.js` files                                | Reported by `scan`, not rewritten |
+| Pug templates, external template or script blocks                         | Rejected with an error            |
 
-# 4. Preview the exact transformation.
-npx i18n-hunter apply --report ./i18n-reports/<report>.json --dry-run
+Details and exceptions: [supported code](docs/supported-code.md).
 
-# 5. Commit the reviewed transformation. Add --allow-partial to apply
-#    transformable findings while leaving unsupported scopes untouched.
-npx i18n-hunter apply --report ./i18n-reports/<report>.json --allow-partial
+## Safety
 
-# 6. Create/extend the locale catalog with the reviewed keys.
-npx i18n-hunter catalog --report ./i18n-reports/<report>.json
+- Every changed file is compiled before anything is written.
+- Files are written as one transaction with backups. If a write fails, the files already written are restored.
+- `rollback` refuses to overwrite edits you made after the migration.
+- Everything runs locally. Reports leave out your source text unless you ask for it with `--include-values`; readable keys reveal part of it.
 
-# 7. Restore the full active transaction chain if needed.
-npx i18n-hunter rollback
+Backups in `.i18n-hunter/` contain full source files. Do not commit that directory.
 
-# 8. Remove rolled-back managed transaction state.
-npx i18n-hunter clean --yes
+## Configuration
 
-# One-step alternative for a first pass: scan + partial apply + catalog.
-# Only .vue files are changed.
-npx i18n-hunter migrate
+Optional `i18n-hunter.config.json` in the project root:
+
+```json
+{
+  "scanPaths": ["app"],
+  "excludePatterns": ["**/legacy/**"],
+  "userAttributes": ["empty-state"],
+  "userVariables": ["statusLine"]
+}
 ```
 
-## Commands
-
-### `scan`
-
-```bash
-i18n-hunter scan [options]
-```
-
-Key options:
-
-| Option                              | Description                          | Default              |
-| ----------------------------------- | ------------------------------------ | -------------------- |
-| `--base <dir>`                      | Project root                         | Current directory    |
-| `--path <path>`                     | File/directory to scan; repeatable   | `src`                |
-| `--paths <a,b>`                     | Comma-separated compatibility alias  | —                    |
-| `--exclude <a,b>`                   | Extra ignore patterns; repeatable    | —                    |
-| `--output <dir>`                    | Report directory                     | `i18n-reports`       |
-| `--filename <name>`                 | Report basename                      | Timestamp-based name |
-| `--format <json\|md\|json,md>`      | Report formats                       | `json,md`            |
-| `--include-values`                  | Include source text in reports       | Redacted             |
-| `--redact-values`                   | Explicitly select the safe default   | Redacted             |
-| `--readable-keys`                   | Opt in to value-derived key names    | Opaque keys          |
-| `--state-dir <dir>`                 | Managed state dir excluded from scan | —                    |
-| `--fail-on <error\|warning\|never>` | Partial-scan exit policy             | `error`              |
-| `--max-file-size <bytes>`           | Per-file limit                       | 2 MB                 |
-| `--max-files <count>`               | File-count limit                     | 10,000               |
-| `--max-total-bytes <bytes>`         | Total source limit                   | 100 MB               |
-| `--max-findings <count>`            | Finding limit                        | 10,000               |
-| `--max-depth <count>`               | Discovery depth limit                | 50                   |
-
-Tests, dependency output, generated output, reports, and transaction state are excluded by default. Symlinks are rejected. Pass the same `--state-dir` to `scan` as to `apply`/`rollback`/`clean` when using a custom state directory; otherwise the custom directory will be scanned as source.
-
-Reports use opaque random keys by default, so two identical scans produce different `suggestedKey` values and timestamps. Use `--readable-keys` for stable value-derived keys when diffing reports in CI. `exportReport` never overwrites: colliding basenames suffix `-1…-100`.
-
-One unsupported finding makes the report `complete:false`. Strict `apply` refuses the whole batch; `apply --allow-partial` transforms the supported findings and skips the unsupported ones (each reported as a warning). Findings marked `"skip": true` are always left untouched.
-
-### Configuration file
-
-`i18n-hunter.config.json` (or `.i18n-hunter.json`) in the project root can set `scanPaths`, `includePatterns`, `excludePatterns`, `limits`, `includeValues`, `readableKeys`, `stateDir`, `userAttributes`, `userVariables`, `translationModulesExtra`, and `translationHooksExtra`. CLI flags override file values; `--exclude` and `--path` accumulate. Unknown keys are rejected.
-
-### `apply`
-
-```bash
-i18n-hunter apply --report <report.json> [--base <dir>] [--state-dir <dir>] [--dry-run] [--allow-partial]
-```
-
-Apply performs all validation and compilation before creating a transaction. Backups are stored under `.i18n-hunter/` by default; no adjacent `.bak` files are created.
-
-If the source changed after scanning, apply rejects the report. If a later file write fails, files already written are restored automatically.
-
-### `sync`
-
-```bash
-i18n-hunter sync --report <report.json> [--output <report.md>]
-```
-
-Markdown is deterministically derived from the canonical `findings` array. Summary and category data are never accepted as a second source of truth.
-
-### `review`
-
-```bash
-i18n-hunter review --report <report.json> [--base <dir>]
-```
-
-Prints `file:line:col [category/context] value -> suggestedKey` for every finding. The value is read from local source when the report is redacted, so reviews stay usable without weakening redaction.
-
-### `catalog`
-
-```bash
-i18n-hunter catalog --report <report.json> [--base <dir>] [--output <file>] [--locale <en>]
-```
-
-Creates or extends a locale JSON (existing `locales/<locale>.json`, `src/locales/...`, `public/locales/<locale>/translation.json`, or a new file). Existing translations are preserved; new keys get `""`. Conflicting key paths are reported as `E_CATALOG_COLLISION`. Skipped findings are excluded.
-
-### `migrate`
-
-```bash
-i18n-hunter migrate [--base <dir>] [--path <path>] [--exclude <a,b>] [--locale <en>] [--dry-run]
-```
-
-One-step scan → partial apply → catalog. Intended for a first mechanical pass; review the resulting report and catalog before committing.
-
-Keys are readable (`src.btn.save_changes`) and the catalog is filled with the source text, in `vue-i18n` message syntax. `--locale` is the language your source text is written in. Load the catalog in your i18n setup, or the app shows keys instead of text.
-
-- Text without Latin letters or digits, such as Japanese, still gets a hashed key.
-- The report leaves out source values, but readable keys reveal part of the text. Set `"readableKeys": false` in the config file for opaque keys.
-- If the catalog already holds different text under a key, that text is kept and a warning names the key.
-
-### `rollback`
-
-```bash
-i18n-hunter rollback [--base <dir>] [--state-dir <dir>]
-```
-
-Rollback validates the full chain, backup hashes, project identity, and current source hashes before restoring any file. It refuses to overwrite edits made after apply.
-
-### `clean`
-
-```bash
-i18n-hunter clean --yes [--base <dir>] [--state-dir <dir>]
-```
-
-Clean removes only owned, rolled-back transaction records, plus any manifest-less transaction residue left by an interrupted commit. Transactions that are applied, rolling back, or failed require a manual `rollback` first; there is intentionally no force-delete mode.
-
-The state directory is never treated as source: `scan` excludes it and `apply` rejects any report that targets a path inside it, whatever the directory is named.
-
-## Supported transformations
-
-- Static and bound user-facing attributes (case-insensitive), including `alt`, `content`, `label`, `placeholder`, `title`, `tooltip`, and `aria-description`, `aria-label`, `aria-placeholder`, `aria-valuetext`. ID-reference attributes such as `aria-describedby` and `aria-labelledby` are intentionally not translated.
-- `v-text` literal expressions and string or template literals in `{{ }}` interpolations and user-facing bindings
-- Sentences with interpolations, as one message: `Hello {{ user.name }}, welcome` becomes `$t('key', [user.name])` with `Hello {0}, welcome` in the catalog. A sentence stays in separate parts when an interpolation holds text of its own, is already translated, or may be a ref inside a plain object (`counter.count` from `useCounter()`), which `$t` cannot unwrap
-- Template text nodes
-- String and interpolated template literals in `<script setup>`
-- Notifications from Element Plus (`ElMessage`, `ElMessageBox`, `ElNotification`), Ant Design Vue (`message`, `notification`, `Modal`), and Naive UI (`useMessage`, `useDialog`, `useNotification`), including renamed imports
-- Text assigned to user-facing refs and state: `error.value = 'Could not save'`, `state.errorMessage = '…'`, `const title = ref('Order list')`. Other names, and values that may be logic, are reported instead
-- Literals that are arguments of a call inside `{{ }}` (for example `t('…')`) are intentionally not extracted: the only available template transform replaces the literal with `$t(...)`, which would corrupt the existing call. Handle those manually.
-- Text inside JSX in `<script setup lang="tsx">` is not extracted; the other strings in the block are
-- Pug/Jade and external-block templates are rejected with an error diagnostic, not silently misparsed
-
-Options API script strings and strings in `.ts`/`.js` files are reported as unsupported rather than transformed with an unsafe hook. Strict `apply` lists every unsupported finding (`file:line (transform)`); `apply --allow-partial` transforms the rest. Options API template findings do not require a script binding and are transformable.
-
-Only strings in a rendered position are extracted. Comparison operands, member keys, conditions, and arguments of unknown functions are never translated. Returned strings that may be logic (`'asc'`, `'idle'`) stay unchanged and are listed as informational diagnostics.
-
-`scan` reads `.vue`, `.ts`, and `.js` files (and their `.mts`/`.cts`/`.mjs`/`.cjs` forms). Only `.vue` files are ever rewritten: `apply --allow-partial` skips the rest and `migrate` ignores them. Source files must be valid UTF-8.
-
-Custom component props and variables are recognized by convention (names ending in `-label`, `-title`, `-text`, `-message`, `-description`, `-placeholder`, `-tooltip`, `-hint`, or their camelCase equivalents); ID/reference-like names are excluded. Additional names and i18n modules/hooks can be configured in `i18n-hunter.config.json`.
-
-## Privacy
-
-Reports contain source paths, ranges, structural hashes, categories, and suggested keys. Extracted values, value digests, and readable value-derived key segments are omitted by default. `--readable-keys` opts in to human-readable key segments, and `--include-values` opts in to source text and its digest. Use either only when required and treat those reports as sensitive source code.
-
-Backups contain complete source files. Keep the state directory on encrypted local storage and do not commit it. The tool writes a project-ownership marker and refuses to claim or clean a non-empty unowned directory.
-
-## Exit codes
-
-|  Code | Meaning                                                                        |
-| ----: | ------------------------------------------------------------------------------ |
-|   `0` | Completed according to the selected failure policy                             |
-|   `1` | Invalid input, unsafe operation, parse/compile failure, or transaction failure |
-|   `2` | Scan completed with error diagnostics or hit a failure threshold               |
-| `130` | Interrupted by the host environment                                            |
+`userAttributes` and `userVariables` add prop and variable names that hold text in your project. [All options](docs/commands.md#configuration-file).
 
 ## Library API
 
 ```ts
-import {
-  scanForHardcodedStrings,
-  applyReport,
-  rollbackTransactions,
-  cleanTransactions,
-  parseExtractionReport,
-} from 'i18n-hunter'
+import { scanForHardcodedStrings } from 'i18n-hunter'
 
 const report = await scanForHardcodedStrings({}, process.cwd())
 console.log(report.summary)
 ```
 
-The public scanner is asynchronous because Vue compiler peers are loaded only when needed.
+## More
 
-## Security and architecture
+[Commands](docs/commands.md) · [Supported code](docs/supported-code.md) · [Accuracy](docs/accuracy.md) · [Architecture](docs/architecture.md) · [Report format](docs/report-schema.md) · [Security model](docs/security-model.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-- [Architecture](docs/architecture.md)
-- [Report schema](docs/report-schema.md)
-- [Security model](docs/security-model.md)
-- [Roadmap](docs/roadmap.md)
-- [TDD evidence](docs/tdd-evidence.md)
-- [Changelog](CHANGELOG.md)
-
-## Development
-
-```bash
-npm ci
-npm run verify
-```
-
-`verify` runs formatting, lint, type checking, coverage, real CLI smoke tests, a clean packed-package install without Vue peers, Vue-peer verification, and dependency auditing.
+To work on the tool, run `npm ci` and `npm run verify`.
 
 ## License
 

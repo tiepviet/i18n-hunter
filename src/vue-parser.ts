@@ -2,17 +2,23 @@ import { parseExpression } from '@babel/parser'
 import * as t from '@babel/types'
 import {
   categoryForTag,
+  isLiteralTextTag,
   isTechnicalValue,
   isTranslationCalleeName,
   isUserFacingAttribute,
+  isUserFacingVariable,
   isVisibleText,
+  looksLikeProse,
+  looseTextAttributes,
   normalizeAttributeName,
 } from './i18n-taxonomy.js'
 import { HunterError, safeMessage } from './errors.js'
 import {
   calleeName,
+  namesDataField,
   parseJavaScriptSource,
   renderedChildren,
+  propertyName,
   renderTemplateLiteral,
 } from './javascript-extractor.js'
 import { createSourceIndex, type SourceIndex } from './source-range.js'
@@ -55,6 +61,9 @@ export async function parseVueSource(content: string, filePath: string): Promise
       ],
     }
   }
+
+  // An empty file has nothing to translate; Vue itself reports it as an error.
+  if (!content.trim()) return { candidates: [], diagnostics: [] }
 
   const diagnostics: Diagnostic[] = []
   let descriptor: ReturnType<VueCompiler['parseSfc']>['descriptor']
@@ -321,10 +330,11 @@ function walkTemplate(
     const tag = typeof node.tag === 'string' ? node.tag : null
     for (const property of node.props ?? []) {
       if (property.type === compiler.NodeTypes.ATTRIBUTE) {
-        addAttributeCandidate(property, blockStart, fullSource, filePath, results, lineIndex)
+        addAttributeCandidate(property, tag, blockStart, fullSource, filePath, results, lineIndex)
       } else if (property.type === compiler.NodeTypes.DIRECTIVE) {
         addDirectiveCandidate(
           property,
+          tag,
           blockStart,
           fullSource,
           filePath,
@@ -334,8 +344,12 @@ function walkTemplate(
         )
       }
     }
+    const { TEXT, INTERPOLATION } = compiler.NodeTypes
+    const children = holdsLiteralText(node)
+      ? node.children.filter((child: any) => child.type !== TEXT && child.type !== INTERPOLATION)
+      : node.children
     for (const child of mergeTextRuns(
-      node.children,
+      children,
       tag,
       blockStart,
       fullSource,
@@ -381,6 +395,13 @@ function walkTemplate(
       lineIndex,
     )
   }
+}
+
+/** `<v-icon>mdi-home</v-icon>`, `<i class="material-icons">home</i>`, `<code>…</code>`. */
+function holdsLiteralText(node: any): boolean {
+  if (isLiteralTextTag(node.tag)) return true
+  const classes = node.props.find((property: any) => property.name === 'class')?.value?.content
+  return typeof classes === 'string' && /\bmaterial-(?:icons|symbols)/u.test(classes)
 }
 
 /**
@@ -672,6 +693,7 @@ function collectStringLiterals(node: any, out: TemplateLiteralText[]): boolean {
 
 function addAttributeCandidate(
   node: any,
+  tag: string | null,
   blockStart: number,
   fullSource: string,
   filePath: string,
@@ -681,12 +703,13 @@ function addAttributeCandidate(
   const rawName: string | undefined = typeof node.name === 'string' ? node.name : undefined
   const attributeName: string | undefined =
     rawName !== undefined ? normalizeAttributeName(rawName) : undefined
-  if (!attributeName || !isUserFacingAttribute(attributeName) || !node.value?.loc) return
+  if (!attributeName || !isUserFacingAttribute(attributeName, tag) || !node.value?.loc) return
   const raw = node.value.loc.source as string
   const quote = raw[0]
   const valueRaw = quote === '"' || quote === "'" ? raw.slice(1, -1) : raw
   const value = typeof node.value.content === 'string' ? node.value.content : valueRaw
   if (!isVisibleText(value) || isTechnicalValue(value)) return
+  if (looseTextAttributes.has(attributeName) && !looksLikeProse(value)) return
   const range = {
     start: blockStart + node.loc.start.offset,
     end: blockStart + node.loc.end.offset,
@@ -706,8 +729,11 @@ function addAttributeCandidate(
   )
 }
 
+const contextAttribute = /^[A-Za-z][A-Za-z0-9_-]*$/u
+
 function addDirectiveCandidate(
   node: any,
+  tag: string | null,
   blockStart: number,
   fullSource: string,
   filePath: string,
@@ -716,159 +742,109 @@ function addDirectiveCandidate(
   lineIndex: SourceIndex,
 ): void {
   const expressionSource = node.exp?.loc?.source
-  if (!expressionSource) return
-  // Only `v-text` and user-facing bound attributes (`:placeholder`, `:title`, …)
-  // are safe to transform. Dynamic argument bindings (`:[key]`) and non-string
-  // expressions are reported as info, never silently dropped.
-  const directiveName: string = typeof node.name === 'string' ? node.name : ''
-  if (directiveName !== 'bind' && directiveName !== 'text') {
+  const directive = String(node.name)
+  if (!expressionSource || /^(?:else-if|for|if|model|show|slot)$/u.test(directive)) return
+  const report = (message: string): void => {
+    const position = lineIndex.positionAt(blockStart + node.loc.start.offset)
     diagnostics.push({
       severity: 'info',
       code: 'E_UNSUPPORTED_TRANSFORM',
-      message: `Unsupported Vue directive: ${directiveName || 'unknown'}`,
+      message,
       filePath,
+      lineNumber: position.line,
+      columnNumber: position.column,
     })
-    return
   }
-  let expression: any
+  let expression: t.Expression
   try {
-    expression = parseExpression(expressionSource, {
-      plugins: ['typescript'],
-    })
+    expression = parseExpression(expressionSource, { plugins: ['typescript'] })
   } catch (error) {
-    diagnostics.push({
-      severity: 'info',
-      code: 'E_UNSUPPORTED_TRANSFORM',
-      message: safeMessage(error),
-      filePath,
-    })
+    if (directive === 'bind' || directive === 'text') report(safeMessage(error))
     return
   }
-  if (expression.type !== 'StringLiteral') {
-    if (
-      expression.type === 'TemplateLiteral' ||
-      expression.type === 'BinaryExpression' ||
-      expression.type === 'ConditionalExpression' ||
-      expression.type === 'LogicalExpression' ||
-      expression.type === 'SequenceExpression'
-    ) {
-      const rawArgument =
-        typeof node.arg?.loc?.source === 'string' ? node.arg.loc.source.trim() : undefined
-      const normalizedArgument =
-        rawArgument !== undefined ? normalizeAttributeName(rawArgument) : undefined
-      const isConditionalVText = directiveName === 'text'
-      // Dynamic argument bindings like `v-bind:[dynamicKey]` have no static attribute name.
-      if (node.arg?.isStatic === false) {
-        diagnostics.push({
-          severity: 'info',
-          code: 'E_UNSUPPORTED_TRANSFORM',
-          message: 'Unsupported dynamic Vue binding argument',
-          filePath,
-        })
-        return
-      }
+
+  const argument: string | undefined = node.arg?.isStatic ? node.arg.loc.source.trim() : undefined
+  const isBind = directive === 'bind' && (!node.arg || node.arg.isStatic)
+  // `v-tooltip="'Save'"`, `v-c-popover="{ content: '…' }"`.
+  const isHint = /(?:^|-)(?:popover|tooltip)$/u.test(directive)
+  const isText =
+    directive === 'text' ||
+    (isBind && argument !== undefined && isUserFacingAttribute(argument, tag))
+
+  const literals: TemplateLiteralText[] = []
+  const skippedTemplate = (isText || isHint) && collectStringLiterals(expression, literals)
+  const needsProse =
+    isHint || (isBind && looseTextAttributes.has(normalizeAttributeName(argument ?? '')))
+  const found = needsProse ? literals.filter(({ value }) => looksLikeProse(value)) : literals
+  if (isBind || isHint) collectObjectText(expression, found, isHint)
+
+  if (skippedTemplate) report('Template literal mixes text into its values; left unchanged')
+  else if (found.length === 0 && holdsLooseText(expression))
+    report(`Text in ${node.rawName ?? `v-${directive}`} is not extracted; translate it by hand`)
+
+  const context =
+    directive === 'text'
+      ? 'directive:v-text'
+      : `attribute:${contextAttribute.test(argument ?? '') ? argument : directive}`
+  const baseOffset = blockStart + node.exp.loc.start.offset
+  for (const literal of found) {
+    if (!isVisibleText(literal.value) || isTechnicalValue(literal.value)) continue
+    const range = { start: baseOffset + literal.start, end: baseOffset + literal.end }
+    results.push(
+      createCandidate({
+        value: literal.value,
+        raw: fullSource.slice(range.start, range.end),
+        range,
+        fullSource,
+        lineIndex,
+        filePath,
+        context,
+        category: 'label',
+        transform: 'vue-template-attribute',
+      }),
+    )
+  }
+}
+
+/** Text under `label`-like keys of bound objects: `:items="[{ label: 'All', value: 'all' }]"`. */
+function collectObjectText(node: t.Node, out: TemplateLiteralText[], isHint: boolean): void {
+  if (t.isArrayExpression(node)) {
+    for (const element of node.elements) if (element) collectObjectText(element, out, isHint)
+  } else if (t.isObjectExpression(node)) {
+    for (const property of node.properties) {
+      if (!t.isObjectProperty(property)) continue
+      const name = propertyName(property)
       if (
-        !isConditionalVText &&
-        (!normalizedArgument || !isUserFacingAttribute(normalizedArgument))
+        name &&
+        (isUserFacingVariable(name) || (isHint && (name === 'content' || name === 'value')))
       ) {
-        diagnostics.push({
-          severity: 'info',
-          code: 'E_UNSUPPORTED_TRANSFORM',
-          message: `Unsupported Vue bound attribute: ${normalizedArgument ?? 'dynamic'}`,
-          filePath,
-        })
-        return
-      }
-      const literals: TemplateLiteralText[] = []
-      const skippedTemplate = collectStringLiterals(expression, literals)
-      if (skippedTemplate) {
-        diagnostics.push({
-          severity: 'info',
-          code: 'E_UNSUPPORTED_TRANSFORM',
-          message: 'Template literal mixes text into its values; left unchanged',
-          filePath,
-        })
-      }
-      const baseOffset = blockStart + node.exp.loc.start.offset
-      for (const literal of literals) {
-        if (!isVisibleText(literal.value) || isTechnicalValue(literal.value)) continue
-        const literalStart = baseOffset + literal.start
-        const literalEnd = baseOffset + literal.end
-        const literalContext = isConditionalVText
-          ? 'directive:v-text'
-          : rawArgument
-            ? `attribute:${rawArgument}`
-            : `directive:${node.name}`
-        results.push(
-          createCandidate({
-            value: literal.value,
-            raw: fullSource.slice(literalStart, literalEnd),
-            range: { start: literalStart, end: literalEnd },
-            fullSource,
-            lineIndex,
-            filePath,
-            context: literalContext,
-            category: 'label',
-            transform: 'vue-template-attribute',
-          }),
+        const literals: TemplateLiteralText[] = []
+        collectStringLiterals(property.value, literals)
+        out.push(
+          ...literals.filter(
+            ({ value }) => looksLikeProse(value) && !namesDataField(node, name, value),
+          ),
         )
       }
-      return
+      collectObjectText(property.value, out, isHint)
     }
-    diagnostics.push({
-      severity: 'info',
-      code: 'E_UNSUPPORTED_TRANSFORM',
-      message: `Unsupported Vue bound expression: ${expression.type}`,
-      filePath,
-    })
-    return
+  } else {
+    for (const child of renderedChildren(node)) collectObjectText(child, out, isHint)
   }
-  const start = blockStart + node.exp.loc.start.offset + expression.start
-  const end = blockStart + node.exp.loc.start.offset + expression.end
-  const value = expression.value
-  if (!isVisibleText(value)) return
-  const rawArgument =
-    typeof node.arg?.loc?.source === 'string' ? node.arg.loc.source.trim() : undefined
-  const argument = rawArgument !== undefined ? normalizeAttributeName(rawArgument) : undefined
-  const isVText = directiveName === 'text'
-  // Dynamic argument bindings like `v-bind:[dynamicKey]` have no static attribute name.
-  if (node.arg?.isStatic === false) {
-    diagnostics.push({
-      severity: 'info',
-      code: 'E_UNSUPPORTED_TRANSFORM',
-      message: 'Unsupported dynamic Vue binding argument',
-      filePath,
-    })
-    return
-  }
-  if (!isVText && (!argument || !isUserFacingAttribute(argument))) {
-    diagnostics.push({
-      severity: 'info',
-      code: 'E_UNSUPPORTED_TRANSFORM',
-      message: `Unsupported Vue bound attribute: ${argument ?? 'dynamic'}`,
-      filePath,
-    })
-    return
-  }
-  if (isTechnicalValue(value)) return
-  const context = isVText
-    ? 'directive:v-text'
-    : rawArgument
-      ? `attribute:${rawArgument}`
-      : `directive:${node.name}`
-  results.push(
-    createCandidate({
-      value,
-      raw: fullSource.slice(start, end),
-      range: { start, end },
-      fullSource,
-      lineIndex,
-      filePath,
-      context,
-      category: 'label',
-      transform: 'vue-template-attribute',
-    }),
-  )
+}
+
+/** True when a string that reads like text sits where the scanner does not extract it. */
+function holdsLooseText(expression: t.Expression): boolean {
+  const logic = new Set<t.Node>()
+  let found = false
+  t.traverseFast(expression, (node) => {
+    if (t.isBinaryExpression(node) && node.operator !== '+') logic.add(node.left).add(node.right)
+    if (t.isCallExpression(node) && isTranslationCalleeName(calleeName(node.callee)))
+      for (const argument of node.arguments) logic.add(argument)
+    if (t.isStringLiteral(node) && !logic.has(node))
+      found ||= looksLikeProse(node.value) && !isTechnicalValue(node.value)
+  })
+  return found
 }
 
 function createCandidate(input: {

@@ -39,8 +39,9 @@ describe('review fixes: extraction boundaries', () => {
     expect(vue.candidates.map((candidate) => candidate.value)).toEqual(['Read more'])
   })
 
-  it('keeps dotted translation keys visible but still filters file-like values', () => {
-    expect(isTechnicalValue('already.translated')).toBe(false)
+  it('filters translation keys and file-like values', () => {
+    expect(isTechnicalValue('settings.about.title')).toBe(true)
+    expect(isTechnicalValue('Loading...')).toBe(false)
     expect(isTechnicalValue('logo.png')).toBe(true)
     expect(isTechnicalValue('/assets/logo.png')).toBe(true)
   })
