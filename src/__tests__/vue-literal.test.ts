@@ -18,13 +18,13 @@ describe('Vue literal edge cases', () => {
   })
 
   it('reports dynamic binding arguments specifically', async () => {
-    const code = `<template><div v-bind:[k]="'x'" /></template>`
+    const code = `<template><div v-bind:[k]="'Save changes'" /></template>`
     const result = await parseVueSource(code, 'src/App.vue')
 
     expect(result.candidates).toEqual([])
     expect(
       result.diagnostics.some((item) =>
-        item.message.includes('Unsupported dynamic Vue binding argument'),
+        item.message.includes('Text in v-bind:[k] is not extracted'),
       ),
     ).toBe(true)
   })

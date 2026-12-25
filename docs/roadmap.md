@@ -10,10 +10,8 @@ Ship a safe, verifiable core for Vue templates, `<script setup>`, report review,
    - Add AST-backed `setup()` integration and `this.t` method-scope transforms.
    - Expand compile and runtime fixtures before enabling automatic mutation.
 
-2. **Locale catalog integration**
-   - Detect Vue I18n resource formats.
-   - Add opt-in locale-template generation and collision reporting.
-   - Never infer translations silently.
+2. **Whole sentences**
+   - Keep `Use <b>this</b> button` as one message with the `<i18n-t>` component.
 
 3. **Parser expansion**
    - Add fixtures for decorators, import attributes, SFC external blocks, macro syntax, and Vue compiler syntax.

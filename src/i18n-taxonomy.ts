@@ -23,20 +23,41 @@ export const userFacingAttributes = new Set([
   'tooltip',
 ])
 
+/** Props that show text on a component but mean something else, or nothing, on a native element. */
+const componentTextAttributes = new Set([
+  'caption',
+  'description',
+  'header',
+  'heading',
+  'help',
+  'hint',
+  'message',
+  'sub-title',
+  'subtitle',
+  'text',
+])
+
+/** Also used for positions, classes, and field names: `caption="top"`, `text="sm gray"`. */
+export const looseTextAttributes = new Set(['caption', 'header', 'text'])
+
 export const userFacingVariableNames = new Set([
   'alert',
+  'alt',
+  'caption',
   'description',
   'detail',
   'emptyText',
   'error',
   'errorText',
   'heading',
+  'hint',
   'label',
   'message',
   'placeholder',
   'subtitle',
   'text',
   'title',
+  'tooltip',
   'warning',
 ])
 
@@ -83,6 +104,18 @@ export const notificationHooks = new Set(['useDialog', 'useMessage', 'useNotific
 
 /** Notification option keys that hold text, on top of the user-facing variable names. */
 export const notificationTextKeys = new Set(['content', 'loading', 'success'])
+
+/** Project helpers that show their argument: `showError('…')`, `$modal.msgSuccess('…')`. */
+const notifierName =
+  /^(?:(?:show|display|push|open|trigger|send)(?:Toast|Snackbar|Notification|Alert)|(?:show|display)(?:Error|Success|Warning|Info|Message|Msg|Confirm)|(?:msg|toast|notify|alert|snackbar)(?:Error|Success|Warning|Warn|Info)|snackbar)$/u
+const dialogName = /(?:^|\.)\$?(?:modal|dialog)\.(?:alert|confirm|loading|msg|prompt)$/iu
+const dialogGlobal = /^(?:\w+\.)*\$(?:confirm|prompt)$|^(?:window\.)?(?:confirm|prompt)$/u
+
+export function isNotifierCallee(name: string): boolean {
+  return (
+    notifierName.test(name.split('.').at(-1)!) || dialogName.test(name) || dialogGlobal.test(name)
+  )
+}
 
 export const technicalCallees = new Set([
   'JSON',
@@ -227,10 +260,19 @@ const userFacingAttributeSuffix =
   /-(?:label|title|text|message|description|placeholder|tooltip|error|warning|hint)$/u
 const referenceAttributeSuffix = /-(?:id|by|for|href|src|url|class|name|key|value)$/u
 
+/** `item-title="name"` and `optionLabel="name"` name a field of the data; they are not text. */
+const fieldNameAttribute = /^(?:item|option|option-group)-(?:label|text|title)$/u
+
+export function isComponentTag(tag: string | null): boolean {
+  return tag !== null && /[A-Z-]/u.test(tag)
+}
+
 /** Built-in list plus conventional custom-component prop names (`myLabel`, `ariaTitle`). */
-export function isUserFacingAttribute(name: string): boolean {
+export function isUserFacingAttribute(name: string, tag: string | null = null): boolean {
   const normalized = normalizeAttributeName(name)
   if (userFacingAttributes.has(normalized)) return true
+  if (fieldNameAttribute.test(normalized)) return false
+  if (componentTextAttributes.has(normalized)) return isComponentTag(tag)
   return userFacingAttributeSuffix.test(normalized) && !referenceAttributeSuffix.test(normalized)
 }
 
@@ -260,8 +302,27 @@ export function configureTaxonomy(config: {
   for (const name of config.translationHooksExtra ?? []) translationHookNames.add(name)
 }
 
+/** Numbers and symbols alone (`$1,839.00`, `1–31`) hold nothing to translate. */
 export function isVisibleText(value: string): boolean {
-  return /[\p{L}\p{N}]/u.test(value)
+  return /\p{L}/u.test(value)
+}
+
+const iconTag = /(?:^|-)icon$|Icon$/u
+const codeTags = new Set(['code', 'kbd', 'samp', 'var'])
+
+/** Text directly inside these tags is an icon name or code, not a message. */
+export function isLiteralTextTag(tag: string): boolean {
+  return iconTag.test(tag) || codeTags.has(tag)
+}
+
+const utilityClass =
+  /^(?:[a-z-]+:)*-?(?:absolute|animate|bg|block|border|cursor|flex|font|gap|grid|h|hidden|inline|items|justify|leading|m[xytblr]?|max|min|opacity|overflow|p[xytblr]?|relative|ring|rounded|shadow|size|space|text|tracking|transition|w|z)(?:-[^\s]+)?$/u
+
+/** `'bg-warning/10 text-warning'`: at least half of the lowercase tokens are CSS utilities. */
+export function isClassList(value: string): boolean {
+  const tokens = value.trim().split(/\s+/u)
+  if (!/-/u.test(value) || /[^!-~\s]|[A-Z,]/u.test(value)) return false
+  return tokens.filter((token) => utilityClass.test(token)).length * 2 >= tokens.length
 }
 
 /**
@@ -272,12 +333,16 @@ export function isVisibleText(value: string): boolean {
 export function looksLikeProse(value: string): boolean {
   const trimmed = value.trim()
   return (
-    /^[A-Z][a-z]*[.!?…]?$/u.test(trimmed) ||
+    /^[A-Z][a-z]+[.!?…]?$/u.test(trimmed) ||
     /^[A-Z].*\s/u.test(trimmed) ||
     /\s.*[.!?…]$/u.test(trimmed) ||
     /[^\p{ASCII}]/u.test(trimmed)
   )
 }
+
+const iconName = /^(?:mdi|fa[bsrl]?|icon|lucide|tabler|heroicons|i)[-:][a-z0-9][\w:-]*$/u
+/** `settings.about.title`: a key that already goes through i18n somewhere else. */
+const translationKey = /^[a-z][\w-]*(?:\.[\w-]+)+$/u
 
 /**
  * Technical values (URLs, data URIs, paths, file references) are never findings.
@@ -286,6 +351,10 @@ export function looksLikeProse(value: string): boolean {
  */
 export function isTechnicalValue(value: string): boolean {
   const trimmed = value.trim()
+  // `</div>` or `<br/>`: markup without text of its own.
+  if (/^<[a-z/]/iu.test(trimmed) && !isVisibleText(trimmed.replace(/<[a-z/][^>]*(?:>|$)/giu, '')))
+    return true
+  if (iconName.test(trimmed) || translationKey.test(trimmed)) return true
   if (
     /^(?:https?:\/\/|data:|application\/|text\/|mailto:|\/|\.{0,2}\/|[A-Za-z]:\\)/iu.test(trimmed)
   ) {
@@ -293,7 +362,5 @@ export function isTechnicalValue(value: string): boolean {
   }
   const pathLike = /^[a-z0-9_.@~+-]+(?:[./\\_-][a-z0-9_.@~+-]+)+$/iu
   if (pathLike.test(trimmed) && /[/\\]/u.test(trimmed)) return true
-  // A bare dotted value is technical only with a file-like extension. This
-  // keeps legitimate keys such as `already.translated` visible to the scanner.
   return /\.(?:[a-z0-9]{1,8})$/iu.test(trimmed) && pathLike.test(trimmed)
 }

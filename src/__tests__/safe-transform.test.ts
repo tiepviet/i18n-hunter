@@ -71,7 +71,6 @@ describe('logic strings are never translated', () => {
     expect(result.diagnostics.map(({ severity, lineNumber }) => [severity, lineNumber])).toEqual([
       ['info', 2],
       ['info', 3],
-      ['info', 4],
     ])
   })
 
@@ -258,7 +257,7 @@ describe('source files are never corrupted', () => {
 describe('large Vue projects', () => {
   it('does not turn informational notes into a blocking error', async () => {
     project = createTempProject()
-    const buttons = '<button @click="go">x</button>'.repeat(1100)
+    const buttons = `<button @click="go('Next page')">x</button>`.repeat(1100)
     project.write('src/A.vue', `<template><div>${buttons}</div></template>`)
     const report = await scanForHardcodedStrings({}, project.root)
     expect(report.complete).toBe(true)

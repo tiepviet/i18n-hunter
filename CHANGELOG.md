@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - Unreleased
+
+### Added
+
+- Text in component props (`description`, `text`, `header`, `hint`, and others), bound arrays and objects, `v-tooltip` and `v-popover`, table `header` keys, `alt` keys, quoted attribute keys, conditional labels, and `h()` children.
+- Validation messages for Zod, Yup, Valibot, rule functions, and `callback(new Error('…'))`.
+- Notification helpers named by convention, such as `showError('…')` and `$modal.msgSuccess('…')`.
+- [Accuracy numbers](docs/accuracy.md) from five open-source projects.
 
 ### Changed
+
+- Values without letters, text inside `<code>`, `<kbd>`, and icon tags, and existing translation keys are no longer extracted.
+- Informational diagnostics are limited to positions that hold text, and include the line.
 
 - `migrate` now writes readable keys and fills the catalog with the source text instead of empty strings. Set `"readableKeys": false` in the config file to keep opaque keys.
 - `migrate` picks a new key when the catalog already holds different text under the suggested one, or text on its path, so the interface keeps its wording.
@@ -12,6 +22,9 @@
 
 ### Fixed
 
+- Props and options that name a data field (`item-title="state"`, `{ children: 'children', label: 'name' }`), icon names, CSS class lists, and bare markup are no longer translated.
+- Source directories named `build`, `coverage`, `out`, or `target` below `src` are scanned instead of being skipped silently.
+- An empty `.vue` file no longer stops `migrate` for the whole project.
 - `error.message.includes('…')` and similar string checks are no longer translated as notifications.
 - Vue text keeps `&nbsp;` at its edges, line breaks in `<pre>`, and the space that separates it from a neighbouring inline element.
 - `đ` becomes `d` in readable keys (`dang_nhap`, not `ang_nhap`).

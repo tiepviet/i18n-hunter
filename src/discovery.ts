@@ -28,12 +28,12 @@ export const defaultExcludePatterns = [
   '**/node_modules/**',
   '**/.git/**',
   '**/dist/**',
-  '**/build/**',
-  '**/coverage/**',
-  '**/.next/**',
+  // These names also occur in source trees (`src/views/build`), so only the
+  // places where tools write their output are skipped.
+  '{build,coverage,out,target}/**',
+  '{apps,packages}/*/{build,coverage,out,target}/**',
   '**/.nuxt/**',
-  '**/out/**',
-  '**/target/**',
+  '**/.output/**',
   '**/i18n-reports/**',
   '**/.i18n-hunter/**',
   '**/__tests__/**',
