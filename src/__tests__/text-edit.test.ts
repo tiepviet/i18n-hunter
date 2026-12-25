@@ -5,7 +5,7 @@ import { applyTextEdits, type TextEdit } from '../text-edit.js'
 const source = '0123456789'
 
 function insertion(start: number, replacement: string, groupId = 'g'): TextEdit {
-  return { range: { start, end: start }, replacement, kind: 'hook', groupId }
+  return { range: { start, end: start }, replacement, kind: 'import', groupId }
 }
 
 function finding(start: number, end: number, replacement: string, groupId = 'g'): TextEdit {

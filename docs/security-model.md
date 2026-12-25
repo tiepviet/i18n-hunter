@@ -29,9 +29,9 @@ Reports, manifests, source paths, and translation keys are untrusted input even 
 - Apply verifies the complete file, every exact source slice, and a fresh AST reparse of all structural metadata.
 - Findings are schema-validated and duplicate/overlapping ranges are rejected.
 - Every planned edit is applied right-to-left against the original source, so no edit can shift the offsets of another.
-- Sibling and nested component edits are validated by reparsing the fully generated source before it is written.
+- Edits are validated by compiling the fully generated source before it is written.
 - Translation keys have a closed grammar and are never interpolated as raw code.
-- Generated React and Vue source is parsed or compiled before any commit.
+- Generated Vue source is compiled before any commit.
 - Unsupported component scopes fail instead of guessing a hook location.
 
 ## Transaction policy
@@ -54,8 +54,8 @@ Reports, manifests, source paths, and translation keys are untrusted input even 
 
 ## Release security
 
-- CI tests supported Node versions, builds both example apps on Linux, and runs a Windows CLI smoke (scan/apply/sync/rollback/clean). The full cross-OS test matrix is no longer a gate.
-- Packed artifacts are installed into a clean React-only environment on every CI run.
+- CI tests supported Node versions, builds the example app on Linux, and runs a Windows CLI smoke (scan/apply/sync/rollback/clean). The full cross-OS test matrix is no longer a gate.
+- Packed artifacts are installed into a clean environment without the Vue peers on every CI run.
 - Actions are pinned to commit SHAs.
 - npm publication is manual: run `npm run verify && npm publish --provenance --access public` after CI is green. There is no automatic release workflow.
 - Dependency audit is a release gate.

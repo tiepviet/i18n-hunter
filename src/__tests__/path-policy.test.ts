@@ -15,9 +15,9 @@ describe('path policy', () => {
     expect(isVueSourcePath('src/App.vue')).toBe(true)
     expect(isVueSourcePath('src/App.VUE')).toBe(true)
     expect(isVueSourcePath('src/App.Vue')).toBe(true)
-    expect(isVueSourcePath('src/App.tsx')).toBe(false)
+    expect(isVueSourcePath('src/App.ts')).toBe(false)
     expect(isVueSourcePath('src/vue.ts')).toBe(false)
-    expect(isVueSourcePath('src/App.vue.tsx')).toBe(false)
+    expect(isVueSourcePath('src/App.vue.ts')).toBe(false)
   })
 
   it.each([
@@ -33,9 +33,9 @@ describe('path policy', () => {
 
   it('resolves a regular source file beneath the canonical root', () => {
     project = createTempProject()
-    const sourcePath = project.write('src/App.tsx', 'export const App = () => null')
+    const sourcePath = project.write('src/App.vue', '<template><div /></template>')
 
-    const resolved = resolveContainedSourcePath(project!.root, 'src/App.tsx')
+    const resolved = resolveContainedSourcePath(project!.root, 'src/App.vue')
 
     expect(resolved.path).toBe(sourcePath)
   })

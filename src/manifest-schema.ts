@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { HunterError } from './errors.js'
 import { scanLimitCeilings } from './limits.js'
-import { validatePortableRelativePath } from './path-policy.js'
+import { hasSourceExtension, validatePortableRelativePath } from './path-policy.js'
 
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/u)
 const relativePathSchema = z
@@ -35,13 +35,9 @@ const transactionIdSchema = z
   )
 
 const entrySchema = z.strictObject({
-  filePath: relativePathSchema.refine(
-    (value) =>
-      ['.vue', '.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'].includes(
-        value.slice(value.lastIndexOf('.')).toLowerCase(),
-      ),
-    { message: 'Manifest source path has an unsupported extension' },
-  ),
+  filePath: relativePathSchema.refine(hasSourceExtension, {
+    message: 'Manifest source path has an unsupported extension',
+  }),
   backupPath: relativePathSchema,
   beforeHash: hashSchema,
   afterHash: hashSchema,

@@ -2,52 +2,26 @@ import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { extname, isAbsolute, parse, relative, resolve, sep } from 'node:path'
 import { HunterError } from './errors.js'
 
-export const sourceExtensions = [
-  '.vue',
-  '.ts',
-  '.tsx',
-  '.js',
-  '.jsx',
-  '.mts',
-  '.cts',
-  '.mjs',
-  '.cjs',
-] as const
+export const sourceExtensions = ['.vue', '.ts', '.js', '.mts', '.cts', '.mjs', '.cjs'] as const
+
+export function hasSourceExtension(filePath: string): boolean {
+  return (sourceExtensions as readonly string[]).includes(extname(filePath).toLowerCase())
+}
 
 /**
  * Single source of truth for "is this a Vue single-file component?". Discovery
  * accepts case-insensitive extensions, so every consumer must agree: otherwise a
- * `.VUE` file could be scanned with the Vue parser and then transformed with the
- * React/Babel path, producing a misleading failure.
+ * `.VUE` file could be scanned as Vue and then refused as a plain script.
  */
 export function isVueSourcePath(filePath: string): boolean {
   return extname(filePath).toLowerCase() === '.vue'
 }
 
-/** TypeScript-capable sources (`.ts`/`.tsx`/`.mts`/`.cts`, plus Vue SFC scripts). */
+/** TypeScript-capable sources (`.ts`/`.mts`/`.cts`, plus Vue SFC scripts). */
 export function isTypeScriptSourcePath(filePath: string): boolean {
   if (isVueSourcePath(filePath)) return true
   const extension = extname(filePath).toLowerCase()
-  return extension === '.ts' || extension === '.tsx' || extension === '.mts' || extension === '.cts'
-}
-
-/**
- * Sources that may contain JSX syntax and must be parsed/validated with the JSX plugin.
- *
- * `.mts`/`.cts` are intentionally excluded: TypeScript never enables JSX in
- * those extensions, so they are always parsed without the JSX plugin. Plain
- * `.ts` is likewise excluded (use `.tsx` for JSX). `.vue` is handled by the
- * Vue SFC parser, never the Babel JSX path.
- */
-export function isJsxSourcePath(filePath: string): boolean {
-  const extension = extname(filePath).toLowerCase()
-  return (
-    extension === '.js' ||
-    extension === '.jsx' ||
-    extension === '.tsx' ||
-    extension === '.mjs' ||
-    extension === '.cjs'
-  )
+  return extension === '.ts' || extension === '.mts' || extension === '.cts'
 }
 
 export function canonicalizeRoot(rootPath: string): string {

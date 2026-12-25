@@ -1,6 +1,6 @@
 import { HunterError } from './errors.js'
+import { parseScriptSource } from './javascript-extractor.js'
 import { isVueSourcePath } from './path-policy.js'
-import { parseReactSource } from './react-parser.js'
 import { hashText } from './source-range.js'
 import type { ExtractedCandidate, ScanResult } from './types.js'
 import { parseVueSource } from './vue-parser.js'
@@ -12,7 +12,7 @@ export async function verifyReportStructure(
 ): Promise<void> {
   const result = isVueSourcePath(filePath)
     ? await parseVueSource(content, filePath)
-    : parseReactSource(content, filePath)
+    : parseScriptSource(content, filePath)
   if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
     throw new HunterError(
       'E_PARSE_FAILED',
@@ -111,9 +111,6 @@ function componentsEqual(
     left.start === right.start &&
     left.end === right.end &&
     left.bodyStart === right.bodyStart &&
-    left.expressionBody === right.expressionBody &&
-    left.expressionStart === right.expressionStart &&
-    left.expressionEnd === right.expressionEnd &&
     left.kind === right.kind
   )
 }

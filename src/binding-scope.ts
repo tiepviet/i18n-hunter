@@ -17,7 +17,7 @@ export function isUsableAt(ast: t.File, binding: ExistingBinding, offsets: numbe
   if (offsets.some((offset) => offset < binding.declaredUntil)) return false
   let usable = true
   traverse(ast, {
-    'StringLiteral|TemplateLiteral|JSXText'(path: import('@babel/traverse').NodePath) {
+    'StringLiteral|TemplateLiteral'(path: import('@babel/traverse').NodePath) {
       const { start, end } = path.node
       if (typeof start !== 'number' || typeof end !== 'number') return
       if (!offsets.some((offset) => offset >= start && offset < end)) return

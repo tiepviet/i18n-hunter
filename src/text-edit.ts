@@ -5,7 +5,7 @@ import type { ScanResult, SourceRange } from './types.js'
 export interface TextEdit {
   range: SourceRange
   replacement: string
-  kind: 'finding' | 'import' | 'hook'
+  kind: 'finding' | 'import'
   groupId?: string
 }
 

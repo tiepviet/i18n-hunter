@@ -1,4 +1,3 @@
-import { parse } from '@babel/parser'
 import { parse as parseSfc, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { stableFindingId } from '../report-verification.js'
@@ -22,73 +21,44 @@ async function findingsFor(path: string, content: string) {
 describe('source transforms', () => {
   it('rejects stale reports before producing content', async () => {
     project = createTempProject()
-    const source = 'export const App = () => <div>Hello</div>'
-    const findings = await findingsFor('src/App.tsx', source)
+    const source = '<template><div>Hello</div></template>'
+    const findings = await findingsFor('src/App.vue', source)
     const stale = structuredClone(findings)
     stale[0]!.fileSha256 = 'f'.repeat(64)
 
-    await expect(createFileTransformPlan(`${source}\n`, 'src/App.tsx', stale)).rejects.toThrow(
+    await expect(createFileTransformPlan(`${source}\n`, 'src/App.vue', stale)).rejects.toThrow(
       /stale|source/i,
     )
   })
 
-  it('transforms duplicate same-line React occurrences independently and reparses', async () => {
+  it('transforms duplicate same-line occurrences independently', async () => {
     project = createTempProject()
-    const source = `export const Card = () => <button title="Save">Save</button>`
-    const findings = await findingsFor('src/Card.tsx', source)
-    const plan = await createFileTransformPlan(source, 'src/Card.tsx', findings)
+    const source = `<template><button title="Save">Save</button></template>`
+    const findings = await findingsFor('src/Card.vue', source)
+    const plan = await createFileTransformPlan(source, 'src/Card.vue', findings)
 
-    expect(plan.content).toContain('title={t(')
-    expect(plan.content).toContain('>{t(')
-    expect(() =>
-      parse(plan.content, { sourceType: 'module', plugins: ['jsx', 'typescript'] }),
-    ).not.toThrow()
-  })
-
-  it('wraps a concise parenthesized arrow without leaving orphaned parentheses', async () => {
-    project = createTempProject()
-    const source = `export const App = () => (\n  <div>\n    Parenthesized message\n  </div>\n)`
-    const findings = await findingsFor('src/App.tsx', source)
-    const plan = await createFileTransformPlan(source, 'src/App.tsx', findings)
-
-    expect(plan.content).toContain('return (')
-    expect(plan.content).toContain('const { t } = useTranslation()')
-    expect(() => parse(plan.content, { sourceType: 'module', plugins: ['jsx'] })).not.toThrow()
-  })
-
-  it('replaces JSX expression string literals with real expressions', async () => {
-    project = createTempProject()
-    const source = `const App = () => <input placeholder={'Search now'} />`
-    const findings = await findingsFor('src/App.tsx', source)
-    const plan = await createFileTransformPlan(source, 'src/App.tsx', findings)
-
-    expect(plan.content).toContain("placeholder={t('")
-    expect(plan.content).not.toContain("'{t(")
-    expect(() => parse(plan.content, { sourceType: 'module', plugins: ['jsx'] })).not.toThrow()
-  })
-
-  it('preserves CRLF line endings in injected React code', async () => {
-    project = createTempProject()
-    const source = 'export const App = () => {\r\n  return <div>CRLF message</div>\r\n}\r\n'
-    const findings = await findingsFor('src/App.tsx', source)
-    const plan = await createFileTransformPlan(source, 'src/App.tsx', findings)
-
-    expect(plan.content).not.toMatch(/(?<!\r)\n/u)
-    expect(() => parse(plan.content, { sourceType: 'module', plugins: ['jsx'] })).not.toThrow()
-  })
-
-  it('injects scoped hooks into multiple React components and preserves use client', async () => {
-    project = createTempProject()
-    const source = `'use client'\nexport const First = () => <div>First message</div>\nexport const Second = () => <div>Second message</div>`
-    const findings = await findingsFor('src/views.tsx', source)
-    const plan = await createFileTransformPlan(source, 'src/views.tsx', findings)
-
-    expect(plan.content.startsWith("'use client'")).toBe(true)
-    expect(plan.content.match(/const \{ t \} = useTranslation\(\)/gu)).toHaveLength(2)
-    expect(plan.content.indexOf('import { useTranslation }')).toBeGreaterThan(
-      plan.content.indexOf("'use client'"),
+    expect(plan.content).toMatch(
+      /^<template><button :title="\$t\('[^']+'\)">\{\{ \$t\('[^']+'\) \}\}<\/button><\/template>$/u,
     )
-    expect(() => parse(plan.content, { sourceType: 'module', plugins: ['jsx'] })).not.toThrow()
+  })
+
+  it('replaces bound string literals with real expressions', async () => {
+    project = createTempProject()
+    const source = `<template><input :placeholder="'Search now'" /></template>`
+    const findings = await findingsFor('src/App.vue', source)
+    const plan = await createFileTransformPlan(source, 'src/App.vue', findings)
+
+    expect(plan.content).toMatch(/:placeholder="\$t\('[^']+'\)"/u)
+  })
+
+  it('preserves CRLF line endings in injected code', async () => {
+    project = createTempProject()
+    const source = "<script setup>\r\nconst title = 'CRLF message'\r\n</script>\r\n"
+    const findings = await findingsFor('src/App.vue', source)
+    const plan = await createFileTransformPlan(source, 'src/App.vue', findings)
+
+    expect(plan.content).toContain('useI18n()\r\n')
+    expect(plan.content).not.toMatch(/(?<!\r)\n/u)
   })
 
   it('produces compilable Vue template and script-setup output', async () => {
@@ -112,12 +82,11 @@ describe('source transforms', () => {
 
   it('converts interpolated template literals using i18n interpolation values', async () => {
     project = createTempProject()
-    const source = `const App = () => <p>{\`Welcome \${name}!\`}</p>`
-    const findings = await findingsFor('src/App.tsx', source)
-    const plan = await createFileTransformPlan(source, 'src/App.tsx', findings)
+    const source = `<script setup>\nconst title = \`Welcome \${name}!\`\n</script>`
+    const findings = await findingsFor('src/App.vue', source)
+    const plan = await createFileTransformPlan(source, 'src/App.vue', findings)
 
-    expect(plan.content).toMatch(/t\('[^']+', \{ 0: name \}\)/u)
-    expect(() => parse(plan.content, { sourceType: 'module', plugins: ['jsx'] })).not.toThrow()
+    expect(plan.content).toMatch(/t\('[^']+', \[name\]\)/u)
   })
 
   it('preserves Vue prop case (:myProp pattern)', async () => {
@@ -156,18 +125,6 @@ describe('source transforms', () => {
 
     expect(plan.content).toContain(':Title="$t(')
     expect(plan.content).not.toContain(':title="$t(')
-  })
-
-  it('reparses tsx template literals containing JSX', async () => {
-    project = createTempProject()
-    const source = `export const App = () => { const message = \`hi \${<div/>}\`; return <div>{message}</div> }`
-    const findings = await findingsFor('src/App.tsx', source)
-    const plan = await createFileTransformPlan(source, 'src/App.tsx', findings)
-
-    expect(plan.content).toMatch(/t\('[^']+', \{ 0: <div \/>\s?\}\)/u)
-    expect(() =>
-      parse(plan.content, { sourceType: 'module', plugins: ['jsx', 'typescript'] }),
-    ).not.toThrow()
   })
 
   it('rejects script transforms without a component scope', async () => {

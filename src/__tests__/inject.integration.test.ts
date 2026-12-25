@@ -1,4 +1,3 @@
-import { parse } from '@babel/parser'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { scanForHardcodedStrings } from '../scanner.js'
 import { createFileTransformPlan } from '../transform.js'
@@ -21,22 +20,13 @@ async function plan(path: string, source: string) {
   )
 }
 
-describe('framework binding injection', () => {
-  it('reuses an existing React translation hook without duplicates', async () => {
-    const source = `import { useTranslation } from 'react-i18next'\nexport const App = () => { const { t } = useTranslation(); return <div title="Welcome">{t('common.msg.existing')}</div> }`
-    const result = await plan('src/App.tsx', source)
+describe('binding injection', () => {
+  it('uses a non-conflicting alias when the script already binds t', async () => {
+    const source = `<script setup>\nconst t = (key) => key\nconst title = 'Visible message'\n</script>`
+    const result = await plan('src/App.vue', source)
 
-    expect(result.content.match(/useTranslation\(\)/gu)).toHaveLength(1)
-    expect(result.content.match(/const \{ t \}/gu)).toHaveLength(1)
-    expect(() => parse(result.content, { sourceType: 'module', plugins: ['jsx'] })).not.toThrow()
-  })
-
-  it('uses a non-conflicting alias when a component already binds t', async () => {
-    const source = `import { useTranslation } from 'react-i18next'\nexport const App = () => { const t = (key) => key; return <div>Visible message</div> }`
-    const result = await plan('src/App.tsx', source)
-
-    expect(result.content).toContain('const { t: i18nT } = useTranslation()')
-    expect(result.content).toContain("{i18nT('src.lbl.u_")
+    expect(result.content).toContain('const { t: i18nT } = useI18n()')
+    expect(result.content).toContain("const title = i18nT('src.lbl.u_")
   })
 
   it('reuses an existing Vue useI18n binding', async () => {
@@ -48,38 +38,30 @@ describe('framework binding injection', () => {
     expect(result.content).not.toContain('const { t: i18nT }')
   })
 
-  it('calls aliased React and Vue i18n hooks instead of undefined canonical names', async () => {
-    const reactSource =
-      "import { useTranslation as useT } from 'react-i18next'\nexport const App = () => <div>Aliased React message</div>"
-    const reactResult = await plan('src/App.tsx', reactSource)
-    expect(reactResult.content).toContain('const { t } = useT()')
-    expect(reactResult.content).not.toContain('useTranslation()')
-
-    const vueSource = `<template><button>Aliased Vue message</button></template>\n<script setup>\nimport { useI18n as useVueI18n } from 'vue-i18n'\nconst message = 'Saved from Vue'\n</script>`
-    const vueResult = await plan('src/Card.vue', vueSource)
-    expect(vueResult.content).toContain('const { t } = useVueI18n()')
-    expect(vueResult.content).not.toContain('useI18n()')
+  it('calls an aliased i18n hook instead of the undefined canonical name', async () => {
+    const source = `<template><button>Aliased Vue message</button></template>\n<script setup>\nimport { useI18n as useVueI18n } from 'vue-i18n'\nconst message = 'Saved from Vue'\n</script>`
+    const result = await plan('src/Card.vue', source)
+    expect(result.content).toContain('const { t } = useVueI18n()')
+    expect(result.content).not.toContain('useI18n()')
   })
 
-  it('injects independent bindings for nested function components', async () => {
-    const source = `export const Outer = () => { const Inner = () => <span>Inner message</span>; return <div>Outer message<Inner /></div> }`
-    const result = await plan('src/Nested.tsx', source)
-
-    expect(result.content.match(/useTranslation\(\)/gu)).toHaveLength(2)
-    expect(result.content.match(/const \{ t(?:: i18nT)? \}/gu)).toHaveLength(2)
-    expect(() => parse(result.content, { sourceType: 'module', plugins: ['jsx'] })).not.toThrow()
+  it('injects into script setup blocks that use JSX syntax', async () => {
+    const source = `<script setup lang="tsx">\nconst title = 'Hello world'\nconst icon = () => <i title="Kept title">Kept text {title}</i>\n</script>\n<template><icon /></template>`
+    const result = await plan('src/Icon.vue', source)
+    expect(result.content).toMatch(/const title = t\('[^']+'\)/u)
+    expect(result.content).toContain('<i title="Kept title">Kept text {title}</i>')
   })
 
-  it('marks class components as incomplete instead of guessing a hook location', async () => {
-    const source = `import React from 'react'\nexport class App extends React.Component { render() { return <div>Class message</div> } }`
-    project!.write('src/App.tsx', source)
+  it('marks Options API scripts as incomplete instead of guessing a hook location', async () => {
+    const source = `<script>\nexport default { data() { return { title: 'Options message' } } }\n</script>`
+    project!.write('src/App.vue', source)
     const report = await scanForHardcodedStrings({ scanPaths: ['src'] }, project!.root)
 
     expect(report.complete).toBe(false)
     expect(report.diagnostics).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: 'E_UNSUPPORTED_TRANSFORM' })]),
     )
-    await expect(createFileTransformPlan(source, 'src/App.tsx', report.findings)).rejects.toThrow(
+    await expect(createFileTransformPlan(source, 'src/App.vue', report.findings)).rejects.toThrow(
       /component|unsupported/i,
     )
   })

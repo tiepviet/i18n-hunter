@@ -7,13 +7,13 @@ let project: TempProject | undefined
 afterEach(() => project?.cleanup())
 
 describe('scanner integration', () => {
-  it('scans a mixed Vue and React project with deterministic v2 findings', async () => {
+  it('scans a Vue project with deterministic v2 findings', async () => {
     project = createTempProject()
-    const react = project.write(
-      'src/App.tsx',
-      `import { useTranslation } from 'react-i18next'\nexport const App = () => { const { t } = useTranslation(); return <main><h1>Welcome home</h1><p>{t('common.msg.existing')}</p></main> }`,
+    const app = project.write(
+      'src/App.vue',
+      `<template><main><h1>Welcome home</h1><p>{{ $t('common.msg.existing') }}</p></main></template>`,
     )
-    const vue = project.write(
+    const card = project.write(
       'src/components/Card.vue',
       `<template><button aria-label="Close dialog">Close</button></template><script setup>toast.success('Saved')</script>`,
     )
@@ -31,20 +31,18 @@ describe('scanner integration', () => {
       'Saved',
     ])
     for (const finding of report.findings) {
-      const content = finding.filePath.endsWith('.tsx')
-        ? project.read('src/App.tsx')
-        : project.read('src/components/Card.vue')
+      const content = project.read(finding.filePath)
       expect(finding.fileSha256).toMatch(/^[a-f0-9]{64}$/)
       expect(finding.range.end).toBeGreaterThan(finding.range.start)
       expect(content.slice(finding.range.start, finding.range.end)).toBeTruthy()
     }
-    expect(react.replace(/\\/gu, '/')).toMatch(/src\/App\.tsx$/u)
-    expect(vue.replace(/\\/gu, '/')).toMatch(/src\/components\/Card\.vue$/u)
+    expect(app.replace(/\\/gu, '/')).toMatch(/src\/App\.vue$/u)
+    expect(card.replace(/\\/gu, '/')).toMatch(/src\/components\/Card\.vue$/u)
   })
 
   it('includes source values only when explicitly requested', async () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Private preview</div>')
+    project.write('src/App.vue', '<template><div>Private preview</div></template>')
 
     const report = await scanForHardcodedStrings({ includeValues: true }, project.root)
 
@@ -53,7 +51,7 @@ describe('scanner integration', () => {
 
   it('does not serialize absolute filesystem paths in diagnostics', async () => {
     project = createTempProject()
-    project.write('src/Big.tsx', `export const App = () => <div>${'x'.repeat(2_100_000)}</div>`)
+    project.write('src/Big.vue', `<template><div>${'x'.repeat(2_100_000)}</div></template>`)
 
     const report = await scanForHardcodedStrings(
       { scanPaths: ['src'], limits: { maxFileBytes: 1_000_000 } },
@@ -66,7 +64,7 @@ describe('scanner integration', () => {
 
   it('marks the scan incomplete when a source file cannot be parsed', async () => {
     project = createTempProject()
-    project.write('src/Broken.tsx', 'export const App = () => <div>Broken')
+    project.write('src/Broken.vue', '<template><div>Broken')
 
     const report = await scanForHardcodedStrings({}, project.root)
 

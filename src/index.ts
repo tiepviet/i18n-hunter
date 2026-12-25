@@ -29,7 +29,6 @@ export type { HunterErrorCode } from './errors.js'
 export {
   assertPathHasNoSymlinks,
   canonicalizeRoot,
-  isJsxSourcePath,
   isPathInside,
   isTypeScriptSourcePath,
   isVueSourcePath,
@@ -64,7 +63,7 @@ export {
   normalizeAttributeName,
 } from './i18n-taxonomy.js'
 
-export { parseReactSource, parseReactComponent } from './react-parser.js'
+export { parseScriptSource } from './javascript-extractor.js'
 export { parseVueSource, parseVueComponent, extractTemplateStrings } from './vue-parser.js'
 export { scanForHardcodedStrings, scanFileFingerprint, scanBasePath } from './scanner.js'
 export { createFileTransformPlan } from './transform.js'

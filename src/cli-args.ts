@@ -32,7 +32,6 @@ export type ParsedCliArgs =
       stateDir: string
       dryRun: boolean
       allowPartial: boolean
-      experimentalReact: boolean
     }
   | { kind: 'sync'; report: string; output?: string }
   | { kind: 'review'; report: string; base: string }
@@ -45,7 +44,6 @@ export type ParsedCliArgs =
       locale?: string
       stateDir?: string
       dryRun: boolean
-      experimentalReact: boolean
     }
   | { kind: 'rollback'; base: string; stateDir: string }
   | { kind: 'clean'; base: string; stateDir: string; yes: true }
@@ -92,11 +90,11 @@ const valueOptions: Record<CommandName, Set<string>> = {
 
 const flagOptions: Record<CommandName, Set<string>> = {
   scan: new Set(['include-values', 'redact-values', 'readable-keys']),
-  apply: new Set(['dry-run', 'allow-partial', 'experimental-react']),
+  apply: new Set(['dry-run', 'allow-partial']),
   sync: new Set(),
   review: new Set(),
   catalog: new Set(),
-  migrate: new Set(['dry-run', 'experimental-react']),
+  migrate: new Set(['dry-run']),
   rollback: new Set(),
   clean: new Set(['yes']),
 }
@@ -165,7 +163,6 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
         base: options.values.base ?? '.',
         stateDir: options.values['state-dir'] ?? '.i18n-hunter',
         dryRun: options.flags.has('dry-run'),
-        experimentalReact: options.flags.has('experimental-react'),
         allowPartial: options.flags.has('allow-partial'),
       }
     case 'sync':
@@ -210,7 +207,6 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
         locale: options.values.locale,
         stateDir: options.values['state-dir'],
         dryRun: options.flags.has('dry-run'),
-        experimentalReact: options.flags.has('experimental-react'),
       }
     }
     case 'rollback':

@@ -5,7 +5,6 @@ import { traverse } from './babel-compat.js'
 import { isUsableAt, type ExistingBinding } from './binding-scope.js'
 import { HunterError } from './errors.js'
 import { parserPlugins } from './javascript-extractor.js'
-import { isTypeScriptSourcePath } from './path-policy.js'
 import type { TextEdit } from './text-edit.js'
 import type { ScanResult } from './types.js'
 
@@ -55,7 +54,10 @@ export function planVueBindings(
     try {
       ast = parse(slice, {
         sourceType: 'module',
-        plugins: parserPlugins({ typescript: isTypeScriptSourcePath(filePath), jsx: false }),
+        plugins: parserPlugins({
+          typescript: true,
+          jsx: /\blang=["']?[jt]sx\b[^>]*>$/iu.test(content.slice(0, component.start)),
+        }),
       })
     } catch (error) {
       throw new HunterError(

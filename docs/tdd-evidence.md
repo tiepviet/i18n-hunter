@@ -6,11 +6,11 @@ This implementation was derived from the full repository audit. No external `*.p
 
 ## User journeys
 
-1. As a developer, I can scan Vue/React projects without valid source files being counted as clean.
+1. As a developer, I can scan Vue projects without valid source files being counted as clean.
 2. As a reviewer, I can edit one canonical key list and receive deterministic JSON/Markdown output.
 3. As a developer, I can preview and apply exact AST-derived edits without corrupting same-line or expression syntax.
 4. As a developer, I can recover from repeated applies, partial writes, and interrupted commits.
-5. As a package consumer, React-only installation works without optional Vue compiler peers.
+5. As a package consumer, installation works without optional Vue compiler peers.
 6. As a maintainer, malformed reports, paths, keys, manifests, symlinks, and partial scans fail closed.
 
 ## RED evidence
@@ -18,20 +18,13 @@ This implementation was derived from the full repository audit. No external `*.p
 Focused tests were run before implementation. Intended failures included:
 
 - Missing canonical path/report/key/discovery modules.
-- Missing `parseReactSource`, `parseVueSource`, and `createFileTransformPlan` APIs.
+- Missing `parseVueSource` and `createFileTransformPlan` APIs.
 - Existing `applyReport` tests failed before transactional options and safety behavior existed.
 - CLI parser/runner tests failed because those modules did not exist.
-- Packed React-only install previously failed to load `@vue/compiler-sfc`.
-- Existing source was manually reproduced generating nested `t(t(...))`, invalid JSX expressions, and lost rollback points.
+- A packed install without Vue peers previously failed to load `@vue/compiler-sfc`.
+- Existing source was manually reproduced generating nested `t(t(...))`, invalid expressions, and lost rollback points.
 - Post-review regressions reproduced aliased-hook generation, parenthesized concise arrows, structural report tampering, child state symlinks, contradictory completeness flags, and interrupted-rollback retries.
 - A third review reproduced cross-component offset corruption (`const { t } = useT` interleaved with `ransla{t(...)} Inner )`), a long source path overflowing the key length ceiling into a raw `ZodError`, absolute paths leaking into report diagnostics, `$` sequences corrupting dry-run diff headers, and a report omitting an AST-derived finding passing apply.
-
-Representative RED command:
-
-```text
-npx vitest run src/__tests__/react-parser.test.ts src/__tests__/vue-parser.test.ts src/__tests__/scanner.integration.test.ts
-Test Files 3 failed; Tests 13 failed
-```
 
 Representative transaction RED command:
 
@@ -67,18 +60,14 @@ Result:
 - ESM import succeeds without Vue peers.
 - CommonJS require succeeds without Vue peers.
 - A Node16 `.cts` consumer resolves the CommonJS declaration condition.
-- The React CLI scans and applies a React fixture.
-- The optional Vue peers are absent during React-only startup.
+- The CLI starts and scans scripts while the optional Vue peers are absent.
 - Installing Vue peers allows Vue SFC scan/apply.
 
 ### Example builds
 
-Both example applications were installed and built with Vite:
-
-Example builds are CI-enforced by the blocking `examples` job in `.github/workflows/ci.yml`.
+The example application is installed and built with Vite. The build is CI-enforced by the blocking `examples` job in `.github/workflows/ci.yml`.
 
 ```text
-examples/react-app: PASS
 examples/vue-app: PASS
 ```
 
@@ -89,10 +78,10 @@ examples/vue-app: PASS
 |   1 | Report paths, symlinks, and backups cannot escape roots               | `path-policy.test.ts`, `security.integration.test.ts`           | Unit/integration     | PASS   |
 |   2 | Reports and manifests are strict, bounded, internally consistent      | `report-schema.test.ts`, `security.integration.test.ts`         | Unit/security        | PASS   |
 |   3 | Default and explicit discovery exclude generated/test/backup files    | `discovery.integration.test.ts`                                 | Integration          | PASS   |
-|   4 | Vue and React findings use exact AST ranges                           | `vue-parser.test.ts`, `react-parser.test.ts`                    | Unit                 | PASS   |
-|   5 | Existing translations and technical values are not findings           | `react-parser.test.ts`                                          | Unit                 | PASS   |
+|   4 | Vue findings use exact AST ranges                                     | `vue-parser.test.ts`                                            | Unit                 | PASS   |
+|   5 | Existing translations and technical values are not findings           | `vue-parser.test.ts`, `review-fixes.test.ts`                    | Unit                 | PASS   |
 |   6 | Same-line and expression edits compile after transform                | `transform.integration.test.ts`                                 | Integration          | PASS   |
-|   7 | React/Vue injection is component-scoped and idempotent                | `inject.integration.test.ts`                                    | Integration          | PASS   |
+|   7 | Binding injection is component-scoped and idempotent                  | `inject.integration.test.ts`                                    | Integration          | PASS   |
 |   8 | Unsupported scopes are explicit, not guessed                          | `inject.integration.test.ts`, scanner tests                     | Integration          | PASS   |
 |   9 | Failed writes and interrupted commits recover every file              | `applier.test.ts`                                               | Fault injection      | PASS   |
 |  10 | Repeated transactions roll back to the original chain                 | `applier.test.ts`                                               | Integration          | PASS   |
@@ -109,7 +98,7 @@ examples/vue-app: PASS
 |  21 | CRLF sources keep CRLF after injection                                | `transform.integration.test.ts`                                 | Correctness          | PASS   |
 |  22 | Technical/dynamic Vue bound attributes are not findings               | `vue-parser.test.ts`                                            | Correctness          | PASS   |
 |  23 | Existing i18n calls are never re-translated in Vue interpolations     | `review-fixes.test.ts`                                          | Correctness          | PASS   |
-|  24 | Technical values are excluded in JSX/Vue text and JSX attributes      | `review-fixes.test.ts`                                          | Correctness          | PASS   |
+|  24 | Technical values are excluded in text and attributes                  | `review-fixes.test.ts`                                          | Correctness          | PASS   |
 |  25 | Aliased hook bindings and nested notification callees are recognized  | `review-fixes.test.ts`                                          | Correctness          | PASS   |
 |  26 | Recycled-PID locks and stray state entries are recoverable/reported   | `review-fixes.test.ts`                                          | Reliability          | PASS   |
 |  27 | Scan throughput and skipped work are reported                         | `review-fixes.test.ts`, `scripts/benchmark.mjs`                 | Observability        | PASS   |
@@ -126,7 +115,7 @@ examples/vue-app: PASS
 
 ## Intentional boundaries
 
-- Class React components, utility modules without a proven translation binding, Vue Options API scripts, and external SFC blocks are reported unsupported rather than modified unsafely; `apply --allow-partial` leaves them untouched instead of blocking the rest of the batch.
+- `.ts`/`.js` modules, Vue Options API scripts, and external SFC blocks are reported unsupported rather than modified unsafely; `apply --allow-partial` leaves them untouched instead of blocking the rest of the batch.
 - Locale catalog generation is outside the source-transform contract and is documented explicitly.
 - Multi-file commit uses per-file atomic rename plus a recoverable journal; it does not claim a single OS-level transaction.
 

@@ -23,7 +23,7 @@ export interface DiscoveryResult {
   complete: boolean
 }
 
-export const defaultIncludePatterns = ['**/*.{vue,ts,tsx,js,jsx,mts,cts,mjs,cjs}']
+export const defaultIncludePatterns = ['**/*.{vue,ts,js,mts,cts,mjs,cjs}']
 export const defaultExcludePatterns = [
   '**/node_modules/**',
   '**/.git/**',

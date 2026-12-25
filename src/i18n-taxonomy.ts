@@ -2,8 +2,8 @@ import type { FindingCategory } from './types.js'
 
 /**
  * Single source of truth for user-facing string classification.
- * Both the Vue template parser and the shared Babel extractor must agree,
- * otherwise identical strings are categorized/filtered differently per framework.
+ * The Vue template parser and the Babel script extractor must agree, otherwise
+ * identical strings are categorized/filtered differently per block.
  *
  * Only kebab-case user-facing attrs are extracted: custom camelCase props
  * (e.g. `myProp` normalized to `my-prop`) are intentionally not extracted.
@@ -104,25 +104,14 @@ export const technicalCallees = new Set([
 export const translationModules = new Set([
   'i18next',
   'i18n',
-  'react-i18next',
-  'react-intl',
   'vue-i18n',
-  'next-intl',
-  'next-intl/server',
   '@lingui/core',
   '@lingui/macro',
-  '@lingui/react',
   'ttag',
 ])
 
 /** Hooks whose destructured `t`-like bindings are known translation functions. */
-export const translationHookNames = new Set([
-  'useTranslation',
-  'useI18n',
-  'useTranslations',
-  'useIntl',
-  'useLocale',
-])
+export const translationHookNames = new Set(['useTranslation', 'useI18n', 'useLocale'])
 
 /** Property names bound from a translation hook that represent translate functions. */
 export const translationBindingKeys = new Set(['t', 'tc', 'te', 'translate'])
@@ -162,7 +151,6 @@ const buttonTagNames = new Set([
   'button',
   'el-button',
   'link',
-  'navlink',
   'nuxt-link',
   'router-link',
   'routerlink',
@@ -201,8 +189,7 @@ const errorPattern =
 
 export function categoryForTag(tag: string | null, value: string): FindingCategory {
   if (!tag) return 'message'
-  // Error values take precedence over tag names so `<p>Invalid…</p>` is an
-  // error in both Vue and React paths.
+  // Error values take precedence over tag names: `<p>Invalid…</p>` is an error.
   if (errorPattern.test(value)) return 'error'
   const normalized = tag.toLowerCase()
   if (buttonTagNames.has(normalized)) return 'button'
@@ -224,7 +211,6 @@ export function categoryForContext(context: string, value: string): FindingCateg
 /**
  * Normalize an attribute name for taxonomy lookup: camelCase → kebab-case,
  * then lowercase (e.g. `ariaLabel` → `aria-label`, `ARIALABEL` → `aria-label`).
- * Both Vue (already lowercased) and React (exact case) paths must agree.
  * Fail-closed: unknown names return lowercased kebab form for exact Set lookup.
  */
 export function normalizeAttributeName(name: string): string {
@@ -280,7 +266,7 @@ export function isVisibleText(value: string): boolean {
 
 /**
  * Text evidence required where the position alone proves nothing (returned
- * strings, `useState` arguments): `'asc'` and `'flex items-center'` are logic,
+ * strings, ref values): `'asc'` and `'flex items-center'` are logic,
  * `'Active'` and `'Try again later'` are text.
  */
 export function looksLikeProse(value: string): boolean {

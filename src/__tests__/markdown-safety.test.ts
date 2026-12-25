@@ -22,7 +22,7 @@ describe('markdown report safety', () => {
         severity: 'error',
         code: 'E_PARSE_FAILED',
         message: '<script>alert(1)</script>\nInjected heading',
-        filePath: 'src/App.tsx',
+        filePath: 'src/App.vue',
       },
     ]
     report.summary.diagnostics.error = 1

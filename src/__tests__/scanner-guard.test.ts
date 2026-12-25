@@ -6,10 +6,10 @@ import { createTempProject, type TempProject } from './helpers/temp-project.js'
 
 const mockState = vi.hoisted(() => ({
   enabled: false,
-  symlinkSuffix: 'SymlinkVictim.tsx',
-  outsideSuffix: 'OutsideVictim.tsx',
-  genericSuffix: 'GenericVictim.tsx',
-  invalidSuffix: 'InvalidVictim.tsx',
+  symlinkSuffix: 'SymlinkVictim.vue',
+  outsideSuffix: 'OutsideVictim.vue',
+  genericSuffix: 'GenericVictim.vue',
+  invalidSuffix: 'InvalidVictim.vue',
 }))
 
 vi.mock('../bounded-read.js', async (importOriginal) => {
@@ -54,7 +54,7 @@ afterEach(() => {
 describe('scanner guard (N3+N5)', () => {
   it('preserves E_FILE_LIMIT for files exceeding maxFileBytes', async () => {
     project = createTempProject()
-    project.write('src/Big.tsx', `export const App = () => <div>${'x'.repeat(5000)}</div>`)
+    project.write('src/Big.vue', `<template><div>${'x'.repeat(5000)}</div></template>`)
 
     const report = await scanForHardcodedStrings(
       { scanPaths: ['src'], limits: { maxFileBytes: 1000 } },
@@ -65,7 +65,7 @@ describe('scanner guard (N3+N5)', () => {
     expect(diagnostic).toMatchObject({
       severity: 'error',
       code: 'E_FILE_LIMIT',
-      filePath: 'src/Big.tsx',
+      filePath: 'src/Big.vue',
     })
     expect(diagnostic?.message).toContain('maxFileBytes')
     expect(diagnostic?.filePath).not.toContain(project.root)
@@ -74,8 +74,8 @@ describe('scanner guard (N3+N5)', () => {
 
   it('preserves E_SYMLINK_REJECTED instead of collapsing to E_IO', async () => {
     project = createTempProject()
-    project.write('src/Ok.tsx', 'export const Ok = () => <div>Fine</div>')
-    project.write(`src/${mockState.symlinkSuffix}`, 'export const Victim = () => <div>Victim</div>')
+    project.write('src/Ok.vue', '<template><div>Fine</div></template>')
+    project.write(`src/${mockState.symlinkSuffix}`, '<template><div>Victim</div></template>')
     mockState.enabled = true
 
     const report = await scanForHardcodedStrings({ scanPaths: ['src'] }, project.root)
@@ -94,9 +94,9 @@ describe('scanner guard (N3+N5)', () => {
 
   it('preserves E_PATH_OUTSIDE_ROOT and defaults unknown errors to E_IO', async () => {
     project = createTempProject()
-    project.write(`src/${mockState.outsideSuffix}`, 'export const A = () => <div>A</div>')
-    project.write(`src/${mockState.genericSuffix}`, 'export const B = () => <div>B</div>')
-    project.write(`src/${mockState.invalidSuffix}`, 'export const C = () => <div>C</div>')
+    project.write(`src/${mockState.outsideSuffix}`, '<template><div>A</div></template>')
+    project.write(`src/${mockState.genericSuffix}`, '<template><div>B</div></template>')
+    project.write(`src/${mockState.invalidSuffix}`, '<template><div>C</div></template>')
     mockState.enabled = true
 
     const report = await scanForHardcodedStrings({ scanPaths: ['src'] }, project.root)
@@ -123,7 +123,7 @@ describe('scanner guard (N3+N5)', () => {
 
   it('throws E_FILE_LIMIT when the serialized report exceeds 20MB (fail-closed)', async () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Hello guard</div>')
+    project.write('src/App.vue', '<template><div>Hello guard</div></template>')
 
     const original = Buffer.byteLength.bind(Buffer)
     const spy = vi.spyOn(Buffer, 'byteLength').mockImplementation(((
@@ -151,7 +151,7 @@ describe('scanner guard (N3+N5)', () => {
 
   it('returns a bounded report under 20MB for a small fixture', async () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Small fixture</div>')
+    project.write('src/App.vue', '<template><div>Small fixture</div></template>')
 
     const report = await scanForHardcodedStrings({ scanPaths: ['src'] }, project.root)
 

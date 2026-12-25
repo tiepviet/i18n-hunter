@@ -6,7 +6,7 @@ import { resolveStateRelativePath } from './discovery.js'
 import { assertNotInterrupted, HunterError, safeMessage } from './errors.js'
 import { scanLimitCeilings } from './limits.js'
 import type { Manifest } from './manifest-schema.js'
-import { canonicalizeRoot, isVueSourcePath, resolveContainedSourcePath } from './path-policy.js'
+import { canonicalizeRoot, resolveContainedSourcePath } from './path-policy.js'
 import { parseExtractionReport } from './report-schema.js'
 import { readJsonBounded } from './safe-json.js'
 import { readTextFileBounded } from './bounded-read.js'
@@ -47,8 +47,6 @@ export interface ApplyOptions {
   interrupted?: () => boolean
   /** Apply transformable findings and skip unsupported ones instead of refusing the batch. */
   allowPartial?: boolean
-  /** Also transform React/JS/TS sources. Vue is the supported target. */
-  experimentalReact?: boolean
 }
 
 export interface ApplyResult {
@@ -108,22 +106,11 @@ export async function applyReport(reportPath: string, options: ApplyOptions): Pr
   const unsupportedByLine = new Set(
     unsupportedDiagnostics.map((diagnostic) => `${diagnostic.filePath}:${diagnostic.lineNumber}`),
   )
-  const reactFindings = options.experimentalReact
-    ? 0
-    : report.findings.filter((item) => item.skip !== true && !isVueSourcePath(item.filePath)).length
-  if (reactFindings > 0 && !options.allowPartial) {
-    throw new HunterError(
-      'E_UNSUPPORTED_TRANSFORM',
-      `${reactFindings} finding(s) are outside Vue files. React transforms are experimental: pass --experimental-react to include them or --allow-partial to skip them`,
-    )
-  }
   const findings = options.allowPartial
     ? report.findings.map((finding) => {
         const exact = `${finding.filePath}:${finding.lineNumber}:${finding.columnNumber}`
         const line = `${finding.filePath}:${finding.lineNumber}`
-        return unsupportedExact.has(exact) ||
-          unsupportedByLine.has(line) ||
-          (!options.experimentalReact && !isVueSourcePath(finding.filePath))
+        return unsupportedExact.has(exact) || unsupportedByLine.has(line)
           ? { ...finding, skip: true }
           : finding
       })

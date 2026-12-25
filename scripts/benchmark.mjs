@@ -18,14 +18,14 @@ if (!existsSync(cli)) {
 }
 
 const project = mkdtempSync(join(tmpdir(), 'i18n-hunter-benchmark-'))
-const source = 'export const App = () => <button>Save changes</button>\n'
+const source = '<template><button>Save changes</button></template>\n'
 
 try {
   for (const count of sizes) {
     const dir = join(project, `fixture-${count}`, 'src')
     mkdirSync(dir, { recursive: true })
     for (let index = 0; index < count; index += 1) {
-      writeFileSync(join(dir, `Component${index}.tsx`), source, 'utf8')
+      writeFileSync(join(dir, `Component${index}.vue`), source, 'utf8')
     }
     const start = performance.now()
     const result = spawnSync(

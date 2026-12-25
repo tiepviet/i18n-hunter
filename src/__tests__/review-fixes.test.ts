@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanTransactions } from '../applier.js'
 import { runCli } from '../cli-runner.js'
 import { isTechnicalValue } from '../i18n-taxonomy.js'
-import { parseReactSource } from '../react-parser.js'
 import { ensureStateRoot, resolveStatePaths, withStateLock } from '../transaction-store.js'
 import { parseVueSource, extractTemplateStrings } from '../vue-parser.js'
 import { createTempProject, type TempProject } from './helpers/temp-project.js'
@@ -32,22 +31,12 @@ describe('review fixes: extraction boundaries', () => {
     expect(nested.candidates).toHaveLength(0)
   })
 
-  it('never extracts technical values from JSX attributes, JSX text, or Vue text nodes', async () => {
-    const react = parseReactSource(
-      `export const App = () => <div><img alt="/assets/logo.png" /><span>https://example.com/docs</span><a title="mailto:hi@example.com">Read more</a></div>`,
-      'App.tsx',
-    )
-    const values = react.candidates.map((candidate) => candidate.value)
-    expect(values).toContain('Read more')
-    expect(values).not.toContain('/assets/logo.png')
-    expect(values).not.toContain('https://example.com/docs')
-    expect(values).not.toContain('mailto:hi@example.com')
-
+  it('never extracts technical values from attributes or text nodes', async () => {
     const vue = await parseVueSource(
-      `<template><p>https://example.com/docs</p></template>`,
+      `<template><div><img alt="/assets/logo.png" /><span>https://example.com/docs</span><a title="mailto:hi@example.com">Read more</a></div></template>`,
       'Card.vue',
     )
-    expect(vue.candidates).toHaveLength(0)
+    expect(vue.candidates.map((candidate) => candidate.value)).toEqual(['Read more'])
   })
 
   it('keeps dotted translation keys visible but still filters file-like values', () => {
@@ -56,27 +45,25 @@ describe('review fixes: extraction boundaries', () => {
     expect(isTechnicalValue('/assets/logo.png')).toBe(true)
   })
 
-  it('recognizes aliased translation-hook bindings', () => {
-    const result = parseReactSource(
-      `import { useI18n } from 'custom-i18n'
-export const App = () => {
-  const { t: tr } = useI18n()
-  const label = tr('Hello there')
-  return <div>{label}</div>
-}`,
-      'App.tsx',
+  it('recognizes aliased translation-hook bindings', async () => {
+    const result = await parseVueSource(
+      `<script setup>
+import { useI18n } from 'custom-i18n'
+const { t: tr } = useI18n()
+const label = tr('Hello there')
+</script>`,
+      'App.vue',
     )
-    expect(result.candidates.map((candidate) => candidate.value)).not.toContain('Hello there')
+    expect(result.candidates).toEqual([])
   })
 
-  it('recognizes nested notification receivers and computed technical callees', () => {
-    const nested = parseReactSource(
-      `export const App = () => {
-  const text = foo.message.error('Saved')
-  const other = console['log']('Welcome back')
-  return <div>{text}{other}</div>
-}`,
-      'App.tsx',
+  it('recognizes nested notification receivers and computed technical callees', async () => {
+    const nested = await parseVueSource(
+      `<script setup>
+const text = foo.message.error('Saved')
+const other = console['log']('Welcome back')
+</script>`,
+      'App.vue',
     )
     const saved = nested.candidates.find((candidate) => candidate.value === 'Saved')
     expect(saved?.isNotification).toBe(true)
@@ -158,7 +145,7 @@ describe('review fixes: state robustness', () => {
 describe('review fixes: observability', () => {
   it('reports scan throughput and skipped files', async () => {
     const root = temp()
-    root.write('src/App.tsx', 'export const App = () => <div>Hello</div>')
+    root.write('src/App.vue', '<template><div>Hello</div></template>')
     const stdout: string[] = []
     const stderr: string[] = []
     expect(
@@ -173,7 +160,7 @@ describe('review fixes: observability', () => {
 
   it('maps cooperative interruption to exit code 130', async () => {
     const root = temp()
-    root.write('src/App.tsx', 'export const App = () => <div>Hello</div>')
+    root.write('src/App.vue', '<template><div>Hello</div></template>')
     expect(
       await runCli(['scan', '--filename', 'report', '--format', 'json'], {
         cwd: () => root.root,
@@ -186,7 +173,7 @@ describe('review fixes: observability', () => {
 
   it('rejects non-Markdown sync outputs and symlinked report directories', async () => {
     const root = temp()
-    root.write('src/App.tsx', 'export const App = () => <div>Hello</div>')
+    root.write('src/App.vue', '<template><div>Hello</div></template>')
     const stderr: string[] = []
     const io = {
       cwd: () => root.root,

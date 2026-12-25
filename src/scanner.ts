@@ -5,6 +5,7 @@ import { readTextFileBounded } from './bounded-read.js'
 import { createScannerConfig } from './config.js'
 import { assertNotInterrupted, HunterError, safeMessage } from './errors.js'
 import { discoverSourceFiles } from './discovery.js'
+import { parseScriptSource } from './javascript-extractor.js'
 import { generateSmartKey, shortHash } from './key-generator.js'
 import { resolveScanLimits } from './limits.js'
 import {
@@ -12,7 +13,6 @@ import {
   isVueSourcePath,
   resolveContainedSourcePathFromCanonicalRoot,
 } from './path-policy.js'
-import { parseReactSource } from './react-parser.js'
 import { ExtractionReportSchema } from './report-schema.js'
 import { hashText } from './source-range.js'
 import { configureTaxonomy } from './i18n-taxonomy.js'
@@ -102,10 +102,9 @@ export async function scanForHardcodedStrings(
     }
 
     totalBytes += size
-    const isVue = isVueSourcePath(filePath)
-    const result = isVue
+    const result = isVueSourcePath(filePath)
       ? await parseVueSource(content, filePath)
-      : parseReactSource(content, filePath)
+      : parseScriptSource(content, filePath)
 
     diagnostics.push(...result.diagnostics)
     if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue
@@ -113,7 +112,7 @@ export async function scanForHardcodedStrings(
 
     const fileHash = hashText(content)
     for (const candidate of result.candidates) {
-      if (!isTransformableCandidate(candidate, isVue)) {
+      if (!isTransformableCandidate(candidate)) {
         diagnostics.push({
           severity: 'error',
           code: 'E_UNSUPPORTED_TRANSFORM',
@@ -156,10 +155,9 @@ export async function scanForHardcodedStrings(
   return createReport(config, limits, discovery.files.length, filesScanned, findings, diagnostics)
 }
 
-function isTransformableCandidate(candidate: ExtractedCandidate, isVue: boolean): boolean {
-  if (isVue && candidate.transform.startsWith('vue-template-')) return true
+function isTransformableCandidate(candidate: ExtractedCandidate): boolean {
   return (
-    candidate.component?.kind === 'react-function' ||
+    candidate.transform.startsWith('vue-template-') ||
     candidate.component?.kind === 'vue-script-setup'
   )
 }

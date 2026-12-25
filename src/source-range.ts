@@ -31,12 +31,3 @@ export function createSourceIndex(source: string): SourceIndex {
 export function positionAt(source: string, offset: number): { line: number; column: number } {
   return createSourceIndex(source).positionAt(offset)
 }
-
-export function trimRange(
-  raw: string,
-): { value: string; leading: number; trailing: number } | undefined {
-  const leading = raw.length - raw.trimStart().length
-  const trailing = raw.length - raw.trimEnd().length
-  const value = raw.trim()
-  return value ? { value, leading, trailing } : undefined
-}

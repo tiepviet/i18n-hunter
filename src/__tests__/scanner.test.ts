@@ -9,8 +9,8 @@ afterEach(() => project?.cleanup())
 describe('scanForHardcodedStrings', () => {
   it('bounds opaque keys for deeply nested source paths', async () => {
     project = createTempProject()
-    const path = `${'a'.repeat(60)}/${'b'.repeat(60)}/${'c'.repeat(60)}/App.tsx`
-    project.write(`src/${path}`, 'export const App = () => <div>Long path message</div>')
+    const path = `${'a'.repeat(60)}/${'b'.repeat(60)}/${'c'.repeat(60)}/App.vue`
+    project.write(`src/${path}`, '<template><div>Long path message</div></template>')
 
     const report = await scanForHardcodedStrings({}, project.root)
 
@@ -20,7 +20,7 @@ describe('scanForHardcodedStrings', () => {
 
   it('uses opaque source-derived values by default', async () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Secret customer label</div>')
+    project.write('src/App.vue', '<template><div>Secret customer label</div></template>')
 
     const redacted = await scanForHardcodedStrings({}, project.root)
     const readable = await scanForHardcodedStrings(
@@ -34,7 +34,7 @@ describe('scanForHardcodedStrings', () => {
 
   it('returns a canonical report without console output', async () => {
     project = createTempProject()
-    project.write('src/App.tsx', 'export const App = () => <div>Hello scanner</div>')
+    project.write('src/App.vue', '<template><div>Hello scanner</div></template>')
 
     const report = await scanForHardcodedStrings({}, project.root)
 

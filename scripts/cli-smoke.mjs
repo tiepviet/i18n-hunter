@@ -29,8 +29,8 @@ function run(args, expected = 0) {
 }
 
 try {
-  const original = 'export const App = () => <div>CLI smoke message</div>'
-  write('src/App.tsx', original)
+  const original = '<template><div>CLI smoke message</div></template>'
+  write('src/App.vue', original)
 
   const help = run(['scan', '--help'])
   if (!help.stdout.includes('i18n-hunter scan'))
@@ -39,12 +39,12 @@ try {
   run(['scan', '--format', 'xml'], 1)
   run(['scan', '--filename', 'report', '--format', 'json'])
   const report = join(project, 'i18n-reports/report.json')
-  run(['apply', '--report', report, '--experimental-react'])
-  if (!readFileSync(join(project, 'src/App.tsx'), 'utf8').includes("t('"))
+  run(['apply', '--report', report])
+  if (!readFileSync(join(project, 'src/App.vue'), 'utf8').includes('$t('))
     throw new Error('Apply did not transform source')
   run(['sync', '--report', report])
   run(['rollback'])
-  if (readFileSync(join(project, 'src/App.tsx'), 'utf8') !== original)
+  if (readFileSync(join(project, 'src/App.vue'), 'utf8') !== original)
     throw new Error('Rollback did not restore source')
   run(['clean', '--yes'])
 

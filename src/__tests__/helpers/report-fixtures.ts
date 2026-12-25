@@ -2,7 +2,7 @@ import type { ExtractionReport, ScanResult } from '../../types.js'
 
 const finding: ScanResult = {
   id: 'finding-1',
-  filePath: 'src/App.tsx',
+  filePath: 'src/App.vue',
   fileSha256: 'a'.repeat(64),
   sliceSha256: 'b'.repeat(64),
   valueSha256: 'c'.repeat(64),
@@ -14,16 +14,8 @@ const finding: ScanResult = {
   suggestedKey: 'app.lbl.hello_world',
   context: 'tag:div',
   category: 'label',
-  transform: 'react-jsx-text',
+  transform: 'vue-template-text',
   range: { start: 40, end: 51 },
-  component: {
-    id: 'component-app',
-    name: 'App',
-    start: 0,
-    end: 100,
-    bodyStart: 25,
-    kind: 'react-function',
-  },
 }
 
 export function createReport(): ExtractionReport {
@@ -33,7 +25,7 @@ export function createReport(): ExtractionReport {
     complete: true,
     scan: {
       paths: ['src'],
-      includePatterns: ['**/*.{vue,ts,tsx,js,jsx}'],
+      includePatterns: ['**/*.{vue,ts,js}'],
       excludePatterns: [],
       limits: {
         maxFileBytes: 2_000_000,

@@ -8,7 +8,7 @@
 2. Never search source by line or string when an exact range exists.
 3. Never trust a report, manifest, path, symlink, or key without validation.
 4. Never silently report an incomplete scan as clean.
-5. Keep framework behavior behind explicit parsing and transform modules.
+5. Keep Vue behavior behind explicit parsing and transform modules.
 
 ## Pipeline
 
@@ -24,7 +24,7 @@ CLI
  ├─ apply
  │  ├─ report/path/key/hash validation
  │  ├─ source-range transforms
- │  ├─ framework injection
+ │  ├─ `useI18n` injection
  │  ├─ generated-source parse/compile
  │  └─ locked recoverable transaction
  ├─ rollback ── chain/hash verification ── atomic restore
@@ -39,12 +39,11 @@ CLI
 | `cli-runner.ts`           | I/O orchestration and exit codes                       |
 | `discovery.ts`            | Bounded, symlink-denied source discovery               |
 | `vue-parser.ts`           | Lazy Vue compiler loading and Vue AST findings         |
-| `javascript-extractor.ts` | Shared Babel parsing and JS/TS/JSX findings            |
+| `javascript-extractor.ts` | Shared Babel parsing and JS/TS findings                |
 | `key-generator.ts`        | Deterministic Unicode-aware key suggestions            |
 | `report-schema.ts`        | Runtime-valid canonical v2 report                      |
 | `report-verification.ts`  | Fresh-AST structural metadata verification             |
 | `text-edit.ts`            | Range/hash/key validation and grouped edits            |
-| `inject-react.ts`         | React component hooks and import placement             |
 | `inject-vue.ts`           | Vue script-setup bindings and imports                  |
 | `transform.ts`            | Pure source transformation and output validation       |
 | `transaction-store.ts`    | Managed state layout, lock, and manifests              |
@@ -56,9 +55,9 @@ Only `findings` is canonical. Category counts and Markdown sections are derived.
 
 ## Transformation model
 
-Transforms are pure until all preflight work succeeds. Every edit carries a range into the **original** source and is applied strictly right-to-left, so insertions (imports, hook declarations, block conversion) can never invalidate the offsets of edits still to be applied. Grouping is metadata only, not an ordering mechanism.
+Transforms are pure until all preflight work succeeds. Every edit carries a range into the **original** source and is applied strictly right-to-left, so insertions (imports, hook declarations) can never invalidate the offsets of edits still to be applied. Grouping is metadata only, not an ordering mechanism.
 
-Every transformed result is reparsed with Babel or compiled through Vue SFC tooling before a transaction can commit.
+Every transformed result is compiled through Vue SFC tooling before a transaction can commit.
 
 ## Transaction model
 
