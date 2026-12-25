@@ -13,6 +13,10 @@ import {
   looksLikeProse,
   normalizeAttributeName,
   notificationCallees,
+  notificationHooks,
+  notificationImports,
+  notificationMethods,
+  notificationModules,
   notificationTextKeys,
   translationBindingKeys,
   translationHookNames,
@@ -78,6 +82,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
   const componentMap = new Map<t.Node, ComponentContext>()
   collectReactComponents(ast, startOffset, componentMap, extractionOptions.content)
   const translationBindings = detectTranslationBindings(ast)
+  const notificationBindings = detectNotificationBindings(ast)
   const vueComponent = createVueComponentContext(
     extractionOptions,
     startOffset,
@@ -98,6 +103,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         componentMap,
         vueComponent,
         translationBindings,
+        notificationBindings,
         diagnostics,
       )
       if (candidate) candidates.push(candidate)
@@ -111,6 +117,7 @@ export function parseJavaScriptSource(options: JavaScriptExtractionOptions): Par
         componentMap,
         vueComponent,
         translationBindings,
+        notificationBindings,
         diagnostics,
       )
       if (candidate) candidates.push(candidate)
@@ -153,6 +160,7 @@ function createStringLiteralCandidate(
   componentMap: Map<t.Node, ComponentContext>,
   vueComponent: ComponentContext | undefined,
   translationBindings: Set<string>,
+  notificationBindings: Set<string>,
   diagnostics: Diagnostic[],
 ): ExtractedCandidate | undefined {
   const node = path.node
@@ -163,7 +171,7 @@ function createStringLiteralCandidate(
   if (path.parentPath.isObjectProperty({ computed: false }) && path.key === 'key') return undefined
 
   if (!isVisibleText(node.value) || isTechnicalValue(node.value)) return undefined
-  const usage = classifyUsage(path, translationBindings)
+  const usage = classifyUsage(path, translationBindings, notificationBindings)
   if (!usage) return undefined
   if (isAmbiguous(usage, node.value)) {
     diagnostics.push(ambiguousDiagnostic(node.start, options, startOffset))
@@ -174,11 +182,13 @@ function createStringLiteralCandidate(
   const context =
     usage.kind === 'attribute' || usage.kind === 'notification' || usage.kind === 'variable'
       ? `${usage.kind}:${usage.name}`
-      : usage.kind === 'jsx'
-        ? 'jsx-expression'
-        : nearestCall
-          ? `call:${calleeName(nearestCall.node.callee).toLowerCase()}`
-          : 'script'
+      : usage.kind === 'reactive'
+        ? `variable:${usage.name}`
+        : usage.kind === 'jsx'
+          ? 'jsx-expression'
+          : nearestCall
+            ? `call:${calleeName(nearestCall.node.callee).toLowerCase()}`
+            : 'script'
   const notification = usage.kind === 'notification' ? usage.name : undefined
 
   return createCandidate({
@@ -208,6 +218,7 @@ function createTemplateLiteralCandidate(
   componentMap: Map<t.Node, ComponentContext>,
   vueComponent: ComponentContext | undefined,
   translationBindings: Set<string>,
+  notificationBindings: Set<string>,
   diagnostics: Diagnostic[],
 ): ExtractedCandidate | undefined {
   const node = path.node
@@ -223,7 +234,7 @@ function createTemplateLiteralCandidate(
   const value = renderTemplateLiteral(node)
   if (!isVisibleText(value) || isTechnicalValue(value)) return undefined
 
-  const usage = classifyUsage(path, translationBindings)
+  const usage = classifyUsage(path, translationBindings, notificationBindings)
   if (!usage) return undefined
   if (isAmbiguous(usage, value)) {
     diagnostics.push(ambiguousDiagnostic(node.start, options, startOffset))
@@ -233,9 +244,11 @@ function createTemplateLiteralCandidate(
   const context =
     usage.kind === 'notification' || usage.kind === 'variable'
       ? `${usage.kind}:${usage.name.toLowerCase()}`
-      : usage.kind === 'jsx' || usage.kind === 'attribute'
-        ? 'jsx-expression'
-        : 'script-template'
+      : usage.kind === 'reactive'
+        ? `variable:${usage.name.toLowerCase()}`
+        : usage.kind === 'jsx' || usage.kind === 'attribute'
+          ? 'jsx-expression'
+          : 'script-template'
 
   return createCandidate({
     node,
@@ -254,6 +267,7 @@ function createTemplateLiteralCandidate(
 
 type StringUsage =
   | { kind: 'attribute' | 'variable'; name: string }
+  | { kind: 'reactive'; name: string }
   | { kind: 'notification'; name: NotificationType; argument: boolean }
   | { kind: 'jsx' | 'return' | 'state' }
 
@@ -278,7 +292,11 @@ export function renderedChildren(node: t.Node): t.Node[] {
   return []
 }
 
-function classifyUsage(path: NodePath<t.Node>, bindings: Set<string>): StringUsage | undefined {
+function classifyUsage(
+  path: NodePath<t.Node>,
+  bindings: Set<string>,
+  notificationBindings: Set<string>,
+): StringUsage | undefined {
   let root = path
   while (root.parentPath && renderedChildren(root.parentPath.node).includes(root.node))
     root = root.parentPath
@@ -300,7 +318,9 @@ function classifyUsage(path: NodePath<t.Node>, bindings: Set<string>): StringUsa
   )
     return undefined
 
-  const notification = calls[0] ? getNotificationType(calls[0].node.callee) : null
+  const notification = calls[0]
+    ? getNotificationType(calls[0].node.callee, notificationBindings)
+    : null
   if (notification) {
     if (parent?.node === calls[0]!.node)
       return { kind: 'notification', name: notification, argument: true }
@@ -318,6 +338,13 @@ function classifyUsage(path: NodePath<t.Node>, bindings: Set<string>): StringUsa
   const variable = userFacingVariableFromPath(path)
   if (variable) return { kind: 'variable', name: variable }
   if (parent?.isJSXExpressionContainer()) return { kind: 'jsx' }
+  const reactive = reactiveTextTarget(root)
+  if (reactive) {
+    const isText = !t.isStringLiteral(path.node) || looksLikeProse(path.node.value)
+    return isText || isUserFacingVariable(reactive)
+      ? { kind: 'reactive', name: reactive }
+      : undefined
+  }
   if (path.parentPath?.isCallExpression()) {
     const callee = calleeName(path.parentPath.node.callee)
     if (callee === 'useState' || callee.endsWith('.useState')) return { kind: 'state' }
@@ -326,6 +353,7 @@ function classifyUsage(path: NodePath<t.Node>, bindings: Set<string>): StringUsa
 }
 
 function isAmbiguous(usage: StringUsage, value: string): boolean {
+  if (usage.kind === 'reactive') return !isUserFacingVariable(usage.name) || !looksLikeProse(value)
   if (usage.kind === 'return' || usage.kind === 'state') return !looksLikeProse(value)
   // `notify('success', 'Saved')`: a bare lowercase token is an option, not text.
   return usage.kind === 'notification' && usage.argument && /^[a-z][\w-]*$/u.test(value.trim())
@@ -746,8 +774,37 @@ function isTranslationCall(path: NodePath<t.CallExpression>, bindings: Set<strin
   return callee.includes('.') || callee.startsWith('$')
 }
 
+/** Local names of UI-library notifiers: aliased imports and `useMessage()`-style hooks. */
+function detectNotificationBindings(ast: t.File): Set<string> {
+  const names = new Set<string>()
+  traverse(ast, {
+    ImportDeclaration(path) {
+      if (!notificationModules.has(path.node.source.value)) return
+      for (const specifier of path.node.specifiers) {
+        if (
+          t.isImportSpecifier(specifier) &&
+          t.isIdentifier(specifier.imported) &&
+          notificationImports.has(specifier.imported.name)
+        )
+          names.add(specifier.local.name)
+      }
+    },
+    VariableDeclarator(path) {
+      const { id, init } = path.node
+      if (
+        t.isIdentifier(id) &&
+        t.isCallExpression(init) &&
+        notificationHooks.has(calleeName(init.callee))
+      )
+        names.add(id.name)
+    },
+  })
+  return names
+}
+
 function getNotificationType(
   callee: t.Expression | t.V8IntrinsicIdentifier,
+  bindings: Set<string>,
 ): NotificationType | null {
   const name = calleeName(callee)
   // Bare `toast('msg')` / `notify('msg')` / `alert('msg')` are user-facing.
@@ -755,8 +812,12 @@ function getNotificationType(
   const parts = name.split('.')
   // Check every dotted segment: `foo.message.error('x')` and
   // `foo.toast.success('x')` are notifications too, not just head/tail forms.
-  if (!parts.some((part) => notificationCallees.has(part.toLowerCase()))) return null
   const tail = parts.at(-1)!.toLowerCase()
+  const isNotifier = (part: string): boolean =>
+    notificationCallees.has(part.toLowerCase().replace(/^\$/u, ''))
+  const isShown = isNotifier(tail) || notificationMethods.has(tail)
+  if (!bindings.has(parts[0]!) && !parts.some(isNotifier)) return null
+  if (!isShown && !(parts.length === 1 && bindings.has(name))) return null
   if (tail === 'success') return 'success'
   if (tail === 'error') return 'error'
   if (tail === 'info') return 'info'
@@ -806,6 +867,31 @@ function userFacingVariableFromPath(path: NodePath<t.Node>): string | undefined 
   return undefined
 }
 
+/** Name behind `error.value = '…'`, `state.error = '…'`, or `const error = ref('…')`. */
+function reactiveTextTarget(root: NodePath<t.Node>): string | undefined {
+  const parent = root.parentPath
+  if (parent?.isAssignmentExpression({ operator: '=' }) && parent.node.right === root.node) {
+    const target = parent.node.left
+    if (!t.isMemberExpression(target) || target.computed || !t.isIdentifier(target.property))
+      return undefined
+    if (target.property.name !== 'value') return target.property.name
+    const owner = target.object
+    if (t.isIdentifier(owner)) return owner.name
+    return t.isMemberExpression(owner) && !owner.computed && t.isIdentifier(owner.property)
+      ? owner.property.name
+      : undefined
+  }
+  if (
+    parent?.isCallExpression() &&
+    ['ref', 'shallowRef'].includes(calleeName(parent.node.callee))
+  ) {
+    const declarator = parent.parentPath
+    if (declarator?.isVariableDeclarator() && t.isIdentifier(declarator.node.id))
+      return declarator.node.id.name
+  }
+  return undefined
+}
+
 function isReturnString(path: NodePath<t.Node>): boolean {
   const parent = path.parentPath
   // Only a directly returned string counts. `return { foo: 'hi' }` is not
@@ -851,7 +937,7 @@ export function calleeName(callee: t.Expression | t.V8IntrinsicIdentifier): stri
   return ''
 }
 
-function renderTemplateLiteral(node: t.TemplateLiteral): string {
+export function renderTemplateLiteral(node: t.TemplateLiteral): string {
   let value = ''
   for (let index = 0; index < node.quasis.length; index += 1) {
     value += node.quasis[index]!.value.cooked ?? node.quasis[index]!.value.raw

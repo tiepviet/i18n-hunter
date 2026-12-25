@@ -1,14 +1,21 @@
 import { parseExpression } from '@babel/parser'
+import * as t from '@babel/types'
 import {
   categoryForTag,
   isTechnicalValue,
+  isTranslationCalleeName,
   isUserFacingAttribute,
   isVisibleText,
   normalizeAttributeName,
 } from './i18n-taxonomy.js'
 import { HunterError, safeMessage } from './errors.js'
-import { parseJavaScriptSource, renderedChildren } from './javascript-extractor.js'
-import { createSourceIndex, trimRange, type SourceIndex } from './source-range.js'
+import {
+  calleeName,
+  parseJavaScriptSource,
+  renderedChildren,
+  renderTemplateLiteral,
+} from './javascript-extractor.js'
+import { createSourceIndex, type SourceIndex } from './source-range.js'
 import type {
   Diagnostic,
   ExtractedCandidate,
@@ -327,7 +334,16 @@ function walkTemplate(
         )
       }
     }
-    for (const child of node.children ?? []) {
+    for (const child of mergeTextRuns(
+      node.children,
+      tag,
+      blockStart,
+      fullSource,
+      filePath,
+      compiler,
+      results,
+      lineIndex,
+    )) {
       walkTemplate(
         child,
         blockStart,
@@ -343,7 +359,16 @@ function walkTemplate(
     return
   }
 
-  for (const child of node.children ?? []) {
+  for (const child of mergeTextRuns(
+    node.children,
+    parentTag,
+    blockStart,
+    fullSource,
+    filePath,
+    compiler,
+    results,
+    lineIndex,
+  )) {
     walkTemplate(
       child,
       blockStart,
@@ -356,6 +381,171 @@ function walkTemplate(
       lineIndex,
     )
   }
+}
+
+/**
+ * Turn each `Hello {{ name }}, welcome` run into one finding, so translators see
+ * the whole sentence. Returns the children that still need individual handling.
+ */
+function mergeTextRuns(
+  children: any[] | undefined,
+  parentTag: string | null,
+  blockStart: number,
+  fullSource: string,
+  filePath: string,
+  compiler: VueCompiler,
+  results: ExtractedCandidate[],
+  lineIndex: SourceIndex,
+): any[] {
+  const { TEXT, INTERPOLATION } = compiler.NodeTypes
+  const rest: any[] = []
+  const nodes = children ?? []
+  markVisibleEdges(nodes, compiler)
+  for (let index = 0; index < nodes.length;) {
+    let end = index
+    while (end < nodes.length && [TEXT, INTERPOLATION].includes(nodes[end].type)) end += 1
+    const run = nodes.slice(index, Math.max(end, index + 1))
+    index += run.length
+
+    const texts = run.filter((node) => node.type === TEXT).map((node) => String(node.content))
+    const interpolations = run.filter((node) => node.type === INTERPOLATION)
+    if (
+      interpolations.length === 0 ||
+      !texts.some((text) => isVisibleText(text) && !isTechnicalValue(text)) ||
+      texts.some((text) => /\{\{|\}\}/u.test(text)) ||
+      !interpolations.every((node) =>
+        isMergeableInterpolation(node.content?.loc?.source, fullSource),
+      )
+    ) {
+      rest.push(...run)
+      continue
+    }
+    const { range, value } = visibleSpan(run, blockStart)
+    results.push(
+      createCandidate({
+        value,
+        raw: fullSource.slice(range.start, range.end),
+        range,
+        fullSource,
+        lineIndex,
+        filePath,
+        context: parentTag ? `tag:${parentTag.toLowerCase()}` : 'text-node',
+        category: categoryForTag(parentTag, texts.join(' ').trim()),
+        transform: 'vue-template-text',
+      }),
+    )
+  }
+  return rest
+}
+
+const inlineTags = new Set(
+  (
+    'a abbr b bdi bdo cite code data del dfn em i ins kbd label mark nuxt-link q router-link s ' +
+    'samp small span strong sub sup time u var'
+  ).split(' '),
+)
+const inlineSiblings = new Set([
+  ...inlineTags,
+  'button',
+  'img',
+  'input',
+  'select',
+  'svg',
+  'textarea',
+])
+
+/**
+ * The compiler drops whitespace between a tag and an interpolation, so
+ * `<span>Name: </span><b>…</b>` would lose its gap. Mark text whose edge space
+ * separates it from a neighbouring element; that space stays in the message.
+ */
+function markVisibleEdges(nodes: any[], compiler: VueCompiler): void {
+  const { TEXT, INTERPOLATION, ELEMENT } = compiler.NodeTypes
+  const touches = (sibling: any, edgeText: any, side: 'start' | 'end'): boolean => {
+    if (!sibling || edgeText?.type !== TEXT) return false
+    if (sibling.type === INTERPOLATION) return true
+    if (sibling.type === TEXT) return !(side === 'end' ? /^\s/u : /\s$/u).test(sibling.content)
+    if (sibling.type !== ELEMENT) return false
+    if (inlineSiblings.has(sibling.tag.toLowerCase())) return true
+    const edge = (side === 'end' ? /\s*$/u : /^\s*/u).exec(edgeText.loc.source)![0]
+    return /[A-Z-]/u.test(sibling.tag) && !edge.includes('\n')
+  }
+  nodes.forEach((node, index) => {
+    if (node.type !== ELEMENT || !inlineTags.has(node.tag.toLowerCase())) return
+    const first = node.children?.[0]
+    const last = node.children?.at(-1)
+    if (touches(nodes[index - 1], first, 'start')) first.keepStart = true
+    if (touches(nodes[index + 1], last, 'end')) last.keepEnd = true
+  })
+}
+
+/** Range and text of adjacent nodes without the edge whitespace HTML ignores; keeps `&nbsp;`. */
+function visibleSpan(
+  nodes: any[],
+  blockStart: number,
+): { range: { start: number; end: number }; value: string } {
+  const first = nodes[0]
+  const last = nodes.at(-1)
+  const leading = /^[ \t\r\n\f]*/u
+  const trailing = /[ \t\r\n\f]*$/u
+  const start = blockStart + first.loc.start.offset
+  const end = blockStart + last.loc.end.offset
+  let value = nodes.map(textOf).join('')
+  if (!first.keepStart) value = value.replace(leading, '')
+  if (!last.keepEnd) value = value.replace(trailing, '')
+  return {
+    value,
+    range: {
+      start: start + (first.keepStart ? 0 : leading.exec(first.loc.source)![0].length),
+      end: end - (last.keepEnd ? 0 : trailing.exec(last.loc.source)![0].length),
+    },
+  }
+}
+
+/** Decoded text, or the source of an interpolation. */
+function textOf(node: any): string {
+  return typeof node.content === 'string' ? node.content : node.loc.source
+}
+
+function isMergeableInterpolation(source: string | undefined, fullSource: string): boolean {
+  if (!source || /\/[/*]/u.test(source)) return false
+  let expression: t.Expression
+  try {
+    expression = parseExpression(source, { plugins: ['typescript'] })
+  } catch {
+    return false
+  }
+  return isPlainValue(expression) && !mayHoldNestedRef(expression, fullSource)
+}
+
+/** False when the expression renders its own text or is already translated. */
+function isPlainValue(expression: t.Node): boolean {
+  if (t.isSequenceExpression(expression)) return false
+  const literals: TemplateLiteralText[] = []
+  if (collectStringLiterals(expression, literals)) return false
+  if (literals.some(({ value }) => isVisibleText(value))) return false
+  let translated = false
+  t.traverseFast(expression, (node) => {
+    if (t.isCallExpression(node) && isTranslationCalleeName(calleeName(node.callee)))
+      translated = true
+  })
+  return !translated
+}
+
+/**
+ * `{{ counter.count }}` unwraps a ref held by a plain object, but the same ref
+ * passed to `$t` would print its internals. Composable results and object
+ * literals holding refs are the plain objects where that happens.
+ */
+function mayHoldNestedRef(expression: t.Node, fullSource: string): boolean {
+  let root = expression
+  while (t.isMemberExpression(root) || t.isOptionalMemberExpression(root)) root = root.object
+  if (root === expression || !t.isIdentifier(root)) return false
+  const name = root.name.replace(/\$/gu, '\\$&')
+  return new RegExp(
+    String.raw`(?:const|let|var)\s+${name}\s*(?::[^=]+)?=\s*(?:use(?!\w*Store\b)[A-Z]\w*\s*[(<]|\{[^}]*\b(?:ref|computed|shallowRef|toRef|customRef)\s*[(<])`,
+    'u',
+  ).test(fullSource)
 }
 
 /** The compiler drops `v-pre` from the parsed props, so read the opening tag itself. */
@@ -373,18 +563,10 @@ function addTextCandidate(
   results: ExtractedCandidate[],
   lineIndex: SourceIndex,
 ): void {
-  const raw = node.loc?.source ?? ''
   // Vue decodes entities in `node.content` (`&amp;` → `&`) while `loc.source`
-  // keeps the encoded source. Trim/range must use the raw source so
-  // `fullSource.slice(range.start, range.end)` is the exact raw slice; only
-  // `value` is the decoded text for translation keys/hashes.
-  const trimmed = trimRange(raw)
-  const value = (node.content ?? raw).trim()
-  if (!trimmed || !isVisibleText(value) || isTechnicalValue(value)) return
-  const range = {
-    start: blockStart + node.loc.start.offset + trimmed.leading,
-    end: blockStart + node.loc.start.offset + trimmed.leading + trimmed.value.length,
-  }
+  // keeps them, so the range comes from the source and only `value` is decoded.
+  const { range, value } = visibleSpan([node], blockStart)
+  if (!isVisibleText(value) || isTechnicalValue(value)) return
   const context = parentTag ? `tag:${parentTag.toLowerCase()}` : 'text-node'
   results.push(
     createCandidate({
@@ -427,13 +609,13 @@ function addInterpolationCandidate(
     })
     return
   }
-  const literals: Array<{ value: string; start: number; end: number }> = []
-  const foundTemplateLiteral = collectStringLiterals(expression, literals)
-  if (foundTemplateLiteral) {
+  const literals: TemplateLiteralText[] = []
+  const skippedTemplate = collectStringLiterals(expression, literals)
+  if (skippedTemplate) {
     diagnostics.push({
       severity: 'info',
       code: 'E_UNSUPPORTED_TRANSFORM',
-      message: 'Template literals need per-quasi mapping',
+      message: 'Template literal mixes text into its values; left unchanged',
       filePath,
     })
   }
@@ -459,25 +641,33 @@ function addInterpolationCandidate(
   }
 }
 
+interface TemplateLiteralText {
+  value: string
+  start: number
+  end: number
+}
+
 /**
- * Collect literals that the expression renders. Returns true when a rendered
- * template literal was found: it needs per-quasi range mapping, so it is
- * reported instead of extracted.
+ * Collect text that the expression renders. Returns true when a template
+ * literal had to be left out because one of its values holds text of its own.
  */
-function collectStringLiterals(
-  node: any,
-  out: Array<{ value: string; start: number; end: number }>,
-): boolean {
+function collectStringLiterals(node: any, out: TemplateLiteralText[]): boolean {
   if (node.type === 'StringLiteral') {
     out.push({ value: node.value, start: node.start, end: node.end })
     return false
   }
-  if (node.type === 'TemplateLiteral') return true
-  let foundTemplate = false
-  for (const child of renderedChildren(node)) {
-    if (collectStringLiterals(child, out)) foundTemplate = true
+  if (node.type === 'TemplateLiteral') {
+    if (!node.quasis.some((quasi: any) => isVisibleText(quasi.value.cooked ?? quasi.value.raw)))
+      return false
+    if (!node.expressions.every(isPlainValue)) return true
+    out.push({ value: renderTemplateLiteral(node), start: node.start, end: node.end })
+    return false
   }
-  return foundTemplate
+  let skippedTemplate = false
+  for (const child of renderedChildren(node)) {
+    if (collectStringLiterals(child, out)) skippedTemplate = true
+  }
+  return skippedTemplate
 }
 
 function addAttributeCandidate(
@@ -556,6 +746,8 @@ function addDirectiveCandidate(
   }
   if (expression.type !== 'StringLiteral') {
     if (
+      expression.type === 'TemplateLiteral' ||
+      expression.type === 'BinaryExpression' ||
       expression.type === 'ConditionalExpression' ||
       expression.type === 'LogicalExpression' ||
       expression.type === 'SequenceExpression'
@@ -587,13 +779,13 @@ function addDirectiveCandidate(
         })
         return
       }
-      const literals: Array<{ value: string; start: number; end: number }> = []
-      const foundTemplateLiteral = collectStringLiterals(expression, literals)
-      if (foundTemplateLiteral) {
+      const literals: TemplateLiteralText[] = []
+      const skippedTemplate = collectStringLiterals(expression, literals)
+      if (skippedTemplate) {
         diagnostics.push({
           severity: 'info',
           code: 'E_UNSUPPORTED_TRANSFORM',
-          message: 'Template literals need per-quasi mapping',
+          message: 'Template literal mixes text into its values; left unchanged',
           filePath,
         })
       }

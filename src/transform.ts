@@ -4,6 +4,7 @@ import { generate } from './babel-compat.js'
 import { HunterError, safeMessage } from './errors.js'
 import { planReactBindings } from './inject-react.js'
 import { planVueBindings } from './inject-vue.js'
+import { isTemplateLiteralFinding, mustacheExpressions } from './messages.js'
 import { parserPlugins } from './javascript-extractor.js'
 import { isJsxSourcePath, isTypeScriptSourcePath, isVueSourcePath } from './path-policy.js'
 import { verifyReportStructure } from './report-verification.js'
@@ -142,10 +143,18 @@ function replacementForFinding(
 ): string {
   const key = finding.suggestedKey
   const isVue = isVueSourcePath(filePath)
+  const raw = content.slice(finding.range.start, finding.range.end)
   switch (finding.transform) {
-    case 'vue-template-text':
-      return `{{ $t('${key}') }}`
+    case 'vue-template-text': {
+      const values = mustacheExpressions(raw)
+      return values.length > 0 ? `{{ $t('${key}', [${values.join(', ')}]) }}` : `{{ $t('${key}') }}`
+    }
     case 'vue-template-attribute': {
+      // Backticks are valid whichever quote the surrounding attribute uses.
+      if (isTemplateLiteralFinding(finding, raw)) {
+        const values = templateLiteralValues(raw, true, filePath)
+        return values.length > 0 ? `$t(\`${key}\`, [${values.join(', ')}])` : `$t(\`${key}\`)`
+      }
       // Interpolation and bound-expression ranges cover a bare string literal.
       // Its own quote style is the one the surrounding attribute allows.
       const quote = content[finding.range.start]
@@ -181,18 +190,8 @@ function replacementForFinding(
           'Template literal requires a binding',
           finding.filePath,
         )
-      const raw = content.slice(finding.range.start, finding.range.end)
-      const expression = parseExpression(raw, {
-        plugins: parserPlugins({ typescript, jsx: isJsxSourcePath(filePath) }),
-      })
-      if (!t.isTemplateLiteral(expression)) {
-        throw new HunterError('E_REPORT_SCHEMA', 'Expected a template literal', finding.filePath)
-      }
-      const interpolation = expression.expressions
-        .map((item, index) => {
-          const code = generate(item).code
-          return isVue ? code : `${index}: ${code}`
-        })
+      const interpolation = templateLiteralValues(raw, typescript, filePath)
+        .map((code, index) => (isVue ? code : `${index}: ${code}`))
         .join(', ')
       // vue-i18n resolves `{0}` from a list only; an object with numeric keys renders blank.
       return isVue
@@ -206,6 +205,19 @@ function replacementForFinding(
         finding.filePath,
       )
   }
+}
+
+function templateLiteralValues(raw: string, typescript: boolean, filePath: string): string[] {
+  const expression = parseExpression(raw, {
+    plugins: parserPlugins({ typescript, jsx: isJsxSourcePath(filePath) }),
+  })
+  if (!t.isTemplateLiteral(expression)) {
+    throw new HunterError('E_REPORT_SCHEMA', 'Expected a template literal', filePath)
+  }
+  return expression.expressions.map((item) => {
+    const code = generate(item).code
+    return t.isSequenceExpression(item) ? `(${code})` : code
+  })
 }
 
 async function validateTransformedSource(

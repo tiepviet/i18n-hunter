@@ -222,14 +222,15 @@ const title = \`Hello \${name} {ok}\`
     expect(messages).toContain(`"Home {'|'} me{'@'}x.com"`)
   })
 
-  it('migrate warns when a readable key already holds different text', async () => {
+  it('migrate picks a new key when the catalog holds different text under it', async () => {
     const root = temp()
     root.write('src/App.tsx', mixedApp)
     root.write('locales/en.json', '{"src":{"btn":{"save_changes":"Save it"}}}')
     const context = io(root)
     expect(await runCli(['migrate', '--experimental-react'], context.io)).toBe(0)
-    expect(context.err()).toContain('src.btn.save_changes keeps its existing, different text')
-    expect(readFileSync(join(root.root, 'locales/en.json'), 'utf8')).toContain('Save it')
+    const { btn } = JSON.parse(readFileSync(join(root.root, 'locales/en.json'), 'utf8')).src
+    expect(btn).toEqual({ save_changes: 'Save it', save_changes_2: 'Save changes' })
+    expect(readFileSync(join(root.root, 'src/App.tsx'), 'utf8')).toContain('src.btn.save_changes_2')
   })
 
   it('migrate honours readableKeys: false', async () => {

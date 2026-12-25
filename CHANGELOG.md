@@ -5,10 +5,16 @@
 ### Changed
 
 - `migrate` now writes readable keys and fills the catalog with the source text instead of empty strings. Set `"readableKeys": false` in the config file to keep opaque keys.
-- `migrate` warns when the catalog already holds different text under a key.
+- `migrate` picks a new key when the catalog already holds different text under the suggested one, or text on its path, so the interface keeps its wording.
+- Vue text with interpolations is extracted as one sentence, and template literals and `+` concatenation in Vue bindings are translated.
+- Element Plus, Ant Design Vue, and Naive UI notifications, and text assigned to user-facing refs and state, are recognized in `<script setup>`.
+- Reports with Vue template findings made by an earlier build may need a new `scan` before `apply`.
 
 ### Fixed
 
+- `error.message.includes('…')` and similar string checks are no longer translated as notifications.
+- Vue text keeps `&nbsp;` at its edges, line breaks in `<pre>`, and the space that separates it from a neighbouring inline element.
+- `đ` becomes `d` in readable keys (`dang_nhap`, not `ang_nhap`).
 - Template literals in Vue now generate `t('key', [name])`. The previous `{ 0: name }` form rendered blank in `vue-i18n`.
 - Comparison operands, member keys, conditions, class templates, notification options, and arguments of unknown functions are no longer translated. Ambiguous returned strings and `useState` arguments are reported instead.
 - Existing translation calls in JSX attributes are no longer wrapped a second time, and Vue `v-pre` subtrees are left alone.

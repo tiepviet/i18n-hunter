@@ -12,9 +12,10 @@ import type { ScanResult } from './types.js'
 export function sourceMessage(finding: ScanResult, content: string): string | undefined {
   const isVue = isVueSourcePath(finding.filePath)
   const literal = isVue ? escapeVueMessage : (text: string) => text
+  const raw = content.slice(finding.range.start, finding.range.end)
 
-  if (finding.transform === 'script-template') {
-    const expression = parseExpression(content.slice(finding.range.start, finding.range.end), {
+  if (isTemplateLiteralFinding(finding, raw)) {
+    const expression = parseExpression(raw, {
       plugins: parserPlugins({
         typescript: isVue || isTypeScriptSourcePath(finding.filePath),
         jsx: isJsxSourcePath(finding.filePath),
@@ -32,10 +33,38 @@ export function sourceMessage(finding: ScanResult, content: string): string | un
 
   const value = finding.hardcodedString
   if (value === undefined) return undefined
-  // Markup text wraps across indented lines; both runtimes render that as one space.
-  const isMarkupText =
-    finding.transform === 'react-jsx-text' || finding.transform === 'vue-template-text'
-  return literal(isMarkupText ? value.replace(/[ \t]*[\r\n]\s*/gu, ' ') : value)
+  if (finding.transform === 'vue-template-text' && mustacheExpressions(raw).length > 0) {
+    let index = 0
+    return value
+      .split(mustachePattern)
+      .map((part, position) => (position % 2 === 0 ? literal(part) : `{${index++}}`))
+      .join('')
+      .replace(/%(?=\{\d)/gu, "{'%'}")
+  }
+  // JSX renders wrapped, indented lines as one space. The Vue compiler already condensed its text.
+  return literal(
+    finding.transform === 'react-jsx-text' ? value.replace(/[ \t]*[\r\n]\s*/gu, ' ') : value,
+  )
+}
+
+/** The same `{{ … }}` tokens the Vue compiler splits text on; one capture group per expression. */
+const mustachePattern = /\{\{([\s\S]*?)\}\}/u
+
+/** Source of every `{{ … }}` expression in a raw template slice. */
+export function mustacheExpressions(raw: string): string[] {
+  return raw
+    .replace(/<!--[\s\S]*?-->/gu, '')
+    .split(mustachePattern)
+    .filter((_, position) => position % 2 === 1)
+    .map((expression) => expression.trim())
+}
+
+/** Script template literals, and template literals bound inside a Vue template. */
+export function isTemplateLiteralFinding(finding: ScanResult, raw: string): boolean {
+  return (
+    finding.transform === 'script-template' ||
+    (finding.transform === 'vue-template-attribute' && raw.startsWith('`'))
+  )
 }
 
 /** vue-i18n reads `{ } @ | \` (and `%{` in v9) as message syntax, so emit them as literals. */

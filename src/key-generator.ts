@@ -16,7 +16,7 @@ const categorySegments: Record<FindingCategory, string> = {
  */
 const MAX_KEY_SEGMENTS = 15
 const MAX_SCOPE_SEGMENTS = MAX_KEY_SEGMENTS - 2 // one for the category, one for the value
-const MAX_KEY_LENGTH = 200
+export const MAX_KEY_LENGTH = 200
 
 export function generateSmartKey(text: string, scope: string, category: FindingCategory): string {
   const scopeSegments = sanitizeScope(scope)
@@ -54,6 +54,7 @@ function normalizeForKey(value: string): string {
   return value
     .normalize('NFKD')
     .replace(/\p{M}+/gu, '')
+    .replace(/đ/giu, 'd') // no Unicode decomposition, unlike other Vietnamese letters
     .replace(/&/g, ' and ')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')

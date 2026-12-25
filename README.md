@@ -189,9 +189,12 @@ The state directory is never treated as source: `scan` excludes it and `apply` r
 ### Vue
 
 - Static and bound user-facing attributes (case-insensitive), including `alt`, `content`, `label`, `placeholder`, `title`, `tooltip`, and `aria-description`, `aria-label`, `aria-placeholder`, `aria-valuetext`. ID-reference attributes such as `aria-describedby` and `aria-labelledby` are intentionally not translated.
-- `v-text` literal expressions and string literals in `{{ }}` interpolations
+- `v-text` literal expressions and string or template literals in `{{ }}` interpolations and user-facing bindings
+- Sentences with interpolations, as one message: `Hello {{ user.name }}, welcome` becomes `$t('key', [user.name])` with `Hello {0}, welcome` in the catalog. A sentence stays in separate parts when an interpolation holds text of its own, is already translated, or may be a ref inside a plain object (`counter.count` from `useCounter()`), which `$t` cannot unwrap
 - Template text nodes
 - String and interpolated template literals in `<script setup>`
+- Notifications from Element Plus (`ElMessage`, `ElMessageBox`, `ElNotification`), Ant Design Vue (`message`, `notification`, `Modal`), and Naive UI (`useMessage`, `useDialog`, `useNotification`), including renamed imports
+- Text assigned to user-facing refs and state: `error.value = 'Could not save'`, `state.errorMessage = '…'`, `const title = ref('Order list')`. Other names, and values that may be logic, are reported instead
 - Literals that are arguments of a call inside `{{ }}` (for example `t('…')`) are intentionally not extracted: the only available template transform replaces the literal with `$t(...)`, which would corrupt the existing call. Handle those manually.
 - Pug/Jade and external-block templates are rejected with an error diagnostic, not silently misparsed
 

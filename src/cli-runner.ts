@@ -1,6 +1,6 @@
 import { relative, resolve } from 'node:path'
 import { applyReport, cleanTransactions, rollbackTransactions } from './applier.js'
-import { generateCatalog, generateCatalogFromFile } from './catalog.js'
+import { generateCatalog, generateCatalogFromFile, resolveKeyConflicts } from './catalog.js'
 import { loadScannerConfigFile } from './config.js'
 import { parseCliArgs, type ParsedCliArgs } from './cli-args.js'
 import { HunterError, safeMessage } from './errors.js'
@@ -311,6 +311,14 @@ async function runMigrate(
   )
   // Read source text before apply rewrites the files.
   const messages = collectMessages(report, basePath)
+  const catalogOptions = { basePath, ...(args.locale ? { locale: args.locale } : {}) }
+  const renamedKeys = resolveKeyConflicts(messages, catalogOptions)
+  for (const finding of report.findings)
+    finding.suggestedKey = renamedKeys.get(finding.suggestedKey) ?? finding.suggestedKey
+  for (const [key, renamed] of renamedKeys) {
+    messages.set(renamed, messages.get(key)!)
+    messages.delete(key)
+  }
   if (fileConfig.includeValues !== true) {
     for (const finding of report.findings) {
       delete finding.hardcodedString
@@ -338,18 +346,12 @@ async function runMigrate(
   )
   io.stdout(`Report: ${reportPath}\n`)
   if (!args.dryRun) {
-    const catalog = generateCatalog(report, {
-      basePath,
-      messages,
-      ...(args.locale ? { locale: args.locale } : {}),
-    })
+    const catalog = generateCatalog(report, { ...catalogOptions, messages })
     io.stdout(
       `Catalog: ${catalog.path} (${catalog.added} added, ${catalog.preserved} preserved).\n`,
     )
     for (const collision of catalog.collisions)
       io.stderr(`[WARNING] E_CATALOG_COLLISION: ${collision}\n`)
-    for (const key of catalog.differing)
-      io.stderr(`[WARNING] E_CATALOG_COLLISION: ${key} keeps its existing, different text\n`)
   }
   for (const diagnostic of [...report.diagnostics, ...apply.diagnostics]) {
     io.stderr(`[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}: ${diagnostic.message}\n`)

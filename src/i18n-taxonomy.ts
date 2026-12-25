@@ -40,7 +40,46 @@ export const userFacingVariableNames = new Set([
   'warning',
 ])
 
-export const notificationCallees = new Set(['toast', 'notify', 'notification', 'alert', 'message'])
+export const notificationCallees = new Set([
+  'toast',
+  'notify',
+  'notification',
+  'alert',
+  'message',
+  'elmessage',
+  'elmessagebox',
+  'elnotification',
+])
+
+/** Methods that show text. `error.message.includes('…')` is string logic, not a notification. */
+export const notificationMethods = new Set([
+  'add',
+  'alert',
+  'confirm',
+  'create',
+  'error',
+  'info',
+  'loading',
+  'open',
+  'promise',
+  'prompt',
+  'show',
+  'success',
+  'warn',
+  'warning',
+])
+
+/** Vue UI libraries whose notification APIs may be imported under another name. */
+export const notificationModules = new Set(['element-plus', 'ant-design-vue', 'naive-ui'])
+export const notificationImports = new Set([
+  'ElMessage',
+  'ElMessageBox',
+  'ElNotification',
+  'Modal',
+  'message',
+  'notification',
+])
+export const notificationHooks = new Set(['useDialog', 'useMessage', 'useNotification'])
 
 /** Notification option keys that hold text, on top of the user-facing variable names. */
 export const notificationTextKeys = new Set(['content', 'loading', 'success'])
