@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { atomicWriteFile } from './atomic-write.js'
 import { HunterError } from './errors.js'
 import { assertPathHasNoSymlinks } from './path-policy.js'
+import { MAX_KEY_LENGTH } from './key-generator.js'
 import { parseExtractionReport } from './report-schema.js'
 import { readJsonBounded } from './safe-json.js'
 import type { ExtractionReport } from './types.js'
@@ -21,8 +22,6 @@ export interface CatalogResult {
   preserved: number
   /** Keys not written because an existing text value sits on their path. */
   collisions: string[]
-  /** Preserved keys whose existing value differs from the source text. */
-  differing: string[]
   total: number
 }
 
@@ -36,21 +35,7 @@ const localeCandidates = (locale: string): string[] => [
 /** Generate or extend a locale JSON with report keys. Existing values are never overwritten. */
 export function generateCatalog(report: ExtractionReport, options: CatalogOptions): CatalogResult {
   const parsed = parseExtractionReport(report)
-  const base = resolve(options.basePath)
-  const locale = options.locale ?? 'en'
-  const path = options.outputPath
-    ? resolve(base, options.outputPath)
-    : detectLocalePath(base, locale)
-
-  assertPathHasNoSymlinks(path)
-  if (existsSync(path) && !lstatSync(path).isFile()) {
-    throw new HunterError('E_INVALID_INPUT', 'Catalog output is not a regular file', path)
-  }
-
-  const existing = existsSync(path) ? readJsonBounded(path) : {}
-  if (!isRecord(existing)) {
-    throw new HunterError('E_JSON_INVALID', 'Locale catalog must be a JSON object', path)
-  }
+  const { path, existing } = readCatalog(options)
   const flatStyle = isFlatCatalog(existing)
 
   const unsupported = parsed.diagnostics.filter(
@@ -70,8 +55,6 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
   )
 
   const collisions: string[] = []
-  const differing: string[] = []
-  const addedKeys = new Set<string>()
   let added = 0
   let preserved = 0
   for (const finding of parsed.findings) {
@@ -86,7 +69,6 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
     const parts = key.split('.')
     const current = lookup(existing, parts)
     if (current !== undefined && !isRecord(current)) {
-      if (message !== undefined && !addedKeys.has(key) && current !== message) differing.push(key)
       preserved += 1
       continue
     }
@@ -94,13 +76,12 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
       collisions.push(key)
       continue
     }
-    addedKeys.add(key)
     added += 1
   }
 
   atomicWriteFile(path, `${JSON.stringify(existing, null, 2)}\n`, 0o644)
 
-  return { path, added, preserved, collisions, differing, total: countLeaves(existing) }
+  return { path, added, preserved, collisions, total: countLeaves(existing) }
 }
 
 export function generateCatalogFromFile(
@@ -108,6 +89,57 @@ export function generateCatalogFromFile(
   options: CatalogOptions,
 ): CatalogResult {
   return generateCatalog(parseExtractionReport(readJsonBounded(reportPath)), options)
+}
+
+function readCatalog(options: CatalogOptions): {
+  path: string
+  existing: Record<string, unknown>
+} {
+  const base = resolve(options.basePath)
+  const path = options.outputPath
+    ? resolve(base, options.outputPath)
+    : detectLocalePath(base, options.locale ?? 'en')
+
+  assertPathHasNoSymlinks(path)
+  if (existsSync(path) && !lstatSync(path).isFile()) {
+    throw new HunterError('E_INVALID_INPUT', 'Catalog output is not a regular file', path)
+  }
+
+  const existing = existsSync(path) ? readJsonBounded(path) : {}
+  if (!isRecord(existing)) {
+    throw new HunterError('E_JSON_INVALID', 'Locale catalog must be a JSON object', path)
+  }
+  return { path, existing }
+}
+
+/**
+ * New names for suggested keys the catalog already uses for other text, or
+ * cannot nest. Using such a key as is would change what the interface shows.
+ */
+export function resolveKeyConflicts(
+  messages: ReadonlyMap<string, string>,
+  options: CatalogOptions,
+): Map<string, string> {
+  const { existing: planned } = readCatalog(options)
+  const flatStyle = isFlatCatalog(planned)
+  const renamed = new Map<string, string>()
+  for (const [key, message] of messages) {
+    const [scope, ...rest] = key.slice(0, MAX_KEY_LENGTH - 8).split('.') as [string, ...string[]]
+    let candidate = key
+    for (let attempt = 2; ; attempt += 1) {
+      const parts = candidate.split('.')
+      const current = lookup(planned, parts)
+      if (current === message) break
+      if (current === undefined && insert(planned, flatStyle ? [candidate] : parts, message)) break
+      // A taken name needs a new last segment; a text value on the path, a new first one.
+      candidate =
+        current === undefined
+          ? [`${scope}_${attempt}`, ...rest].join('.')
+          : [scope, ...rest].join('.') + `_${attempt}`
+    }
+    if (candidate !== key) renamed.set(key, candidate)
+  }
+  return renamed
 }
 
 function detectLocalePath(base: string, locale: string): string {
