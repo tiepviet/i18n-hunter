@@ -73,7 +73,8 @@ Options:
   --base <dir>          Project root (default: current directory)
   --state-dir <dir>     Managed transaction state (default: .i18n-hunter)
   --dry-run             Print unified diffs without writing
-  --allow-partial       Transform supported findings, skip unsupported ones`,
+  --allow-partial       Transform supported findings, skip unsupported ones
+  --experimental-react  Also transform React/JS/TS sources (review the diff)`,
   sync: `i18n-hunter sync — Regenerate Markdown from JSON
 
 Usage:
@@ -89,7 +90,10 @@ Usage:
   migrate: `i18n-hunter migrate — Scan, apply supported findings, extend the locale catalog
 
 Usage:
-  i18n-hunter migrate [--base <dir>] [--path <path>] [--exclude <a,b>] [--locale <en>] [--dry-run]`,
+  i18n-hunter migrate [--base <dir>] [--path <path>] [--exclude <a,b>] [--locale <en>] [--dry-run]
+                      [--experimental-react]
+
+Only Vue files are transformed unless --experimental-react is set.`,
   rollback: `i18n-hunter rollback — Restore the active transaction chain
 
 Usage:
@@ -231,6 +235,7 @@ async function runApply(
     stateDir: args.stateDir,
     dryRun: args.dryRun,
     allowPartial: args.allowPartial,
+    experimentalReact: args.experimentalReact,
     ...(io.interrupted ? { interrupted: io.interrupted } : {}),
   })
   io.stdout(`${args.dryRun ? 'Dry run: ' : 'Applied: '}${result.modifiedFiles.length} file(s)\n`)
@@ -285,6 +290,7 @@ async function runMigrate(
   const excludes = [
     ...(fileConfig.excludePatterns ?? []),
     ...(args.excludePatterns ?? []),
+    ...(args.experimentalReact ? [] : ['**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}']),
     ...(outputRelative && !outputRelative.startsWith('..') ? [`${outputRelative}/**`] : []),
   ]
   const report = await scanForHardcodedStrings(
@@ -308,6 +314,7 @@ async function runMigrate(
     basePath,
     stateDir: args.stateDir ?? fileConfig.stateDir ?? '.i18n-hunter',
     allowPartial: true,
+    experimentalReact: args.experimentalReact,
     dryRun: args.dryRun,
     ...(io.interrupted ? { interrupted: io.interrupted } : {}),
   })
@@ -329,6 +336,10 @@ async function runMigrate(
   for (const diagnostic of [...report.diagnostics, ...apply.diagnostics]) {
     io.stderr(`[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}: ${diagnostic.message}\n`)
   }
+  if (!args.experimentalReact)
+    io.stderr(
+      '[INFO] Only Vue files are migrated; pass --experimental-react to include React/JS/TS sources.\n',
+    )
   if (apply.transactionId) io.stdout(`Transaction: ${apply.transactionId}\n`)
   const blocking = report.diagnostics.filter(
     (diagnostic) =>

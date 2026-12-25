@@ -42,7 +42,11 @@ describe('apply transactions', () => {
     const reportPath = project.write('report.json', JSON.stringify(tampered))
 
     await expect(
-      applyReport(reportPath, { basePath: project.root, stateDir: '.state' }),
+      applyReport(reportPath, {
+        experimentalReact: true,
+        basePath: project.root,
+        stateDir: '.state',
+      }),
     ).rejects.toThrow()
     expect(readFileSync(original, 'utf8')).toContain('Outside project')
     expect(existsSync(join(project.root, '.state'))).toBe(false)
@@ -56,7 +60,11 @@ describe('apply transactions', () => {
     const reportPath = project.write('report.json', JSON.stringify(report))
 
     await expect(
-      applyReport(reportPath, { basePath: project.root, stateDir: '.state' }),
+      applyReport(reportPath, {
+        experimentalReact: true,
+        basePath: project.root,
+        stateDir: '.state',
+      }),
     ).rejects.toThrow(/key|schema|pattern/i)
     expect(project.read('src/App.tsx')).toContain('<div>Hello</div>')
     expect(existsSync(join(project.root, '.state'))).toBe(false)
@@ -77,7 +85,11 @@ describe('apply transactions', () => {
     writeFileSync(reportPath, JSON.stringify(report), 'utf8')
 
     await expect(
-      applyReport(reportPath, { basePath: project.root, stateDir: '.state' }),
+      applyReport(reportPath, {
+        experimentalReact: true,
+        basePath: project.root,
+        stateDir: '.state',
+      }),
     ).rejects.toThrow(/symlink/i)
     expect(outside.read('src/Secret.tsx')).toContain('Secret outside')
     outside.cleanup()
@@ -95,7 +107,11 @@ describe('apply transactions', () => {
     const reportPath = project.write('tampered.json', JSON.stringify(report))
 
     await expect(
-      applyReport(reportPath, { basePath: project.root, stateDir: '.state' }),
+      applyReport(reportPath, {
+        experimentalReact: true,
+        basePath: project.root,
+        stateDir: '.state',
+      }),
     ).rejects.toThrow(/structure|transform|ast|report/i)
     expect(project.read('src/App.tsx')).toBe(source)
   })
@@ -112,7 +128,11 @@ describe('apply transactions', () => {
     const reportPath = project.write('partial.json', JSON.stringify(report))
 
     await expect(
-      applyReport(reportPath, { basePath: project.root, stateDir: '.state' }),
+      applyReport(reportPath, {
+        experimentalReact: true,
+        basePath: project.root,
+        stateDir: '.state',
+      }),
     ).rejects.toThrow(/omitted|AST|report/i)
     expect(project.read('src/App.tsx')).toContain('Second message')
   })
@@ -132,7 +152,11 @@ describe('apply transactions', () => {
     const reportPath = project.write('inconsistent.json', JSON.stringify(report))
 
     await expect(
-      applyReport(reportPath, { basePath: project.root, stateDir: '.state' }),
+      applyReport(reportPath, {
+        experimentalReact: true,
+        basePath: project.root,
+        stateDir: '.state',
+      }),
     ).rejects.toThrow(/complete|schema/i)
     expect(project.read('src/App.tsx')).toBe(source)
   })
@@ -143,6 +167,7 @@ describe('apply transactions', () => {
     const reportPath = await reportFor('src/a$$b/App.tsx', source)
 
     const result = await applyReport(reportPath, {
+      experimentalReact: true,
       basePath: project.root,
       stateDir: '.state',
       dryRun: true,
@@ -158,6 +183,7 @@ describe('apply transactions', () => {
     const reportPath = await reportFor('src/App.tsx', original)
 
     const result = await applyReport(reportPath, {
+      experimentalReact: true,
       basePath: project.root,
       stateDir: '.state',
       dryRun: true,
@@ -178,6 +204,7 @@ describe('apply transactions', () => {
 
     await expect(
       applyReport(reportPath, {
+        experimentalReact: true,
         basePath: project.root,
         stateDir: '.state',
         testHooks: {
@@ -196,12 +223,20 @@ describe('apply transactions', () => {
     project = createTempProject()
     const original = 'export const App = () => <div>Original message</div>'
     const firstReport = await reportFor('src/App.tsx', original)
-    await applyReport(firstReport, { basePath: project.root, stateDir: '.state' })
+    await applyReport(firstReport, {
+      experimentalReact: true,
+      basePath: project.root,
+      stateDir: '.state',
+    })
 
     project.write('src/Extra.tsx', 'export const Extra = () => <span>Second message</span>')
     const secondReport = await scanForHardcodedStrings({ scanPaths: ['src'] }, project.root)
     const secondPath = project.write('report-2.json', JSON.stringify(secondReport))
-    await applyReport(secondPath, { basePath: project.root, stateDir: '.state' })
+    await applyReport(secondPath, {
+      experimentalReact: true,
+      basePath: project.root,
+      stateDir: '.state',
+    })
 
     const rollback = await rollbackTransactions({ basePath: project.root, stateDir: '.state' })
 
@@ -214,7 +249,11 @@ describe('apply transactions', () => {
     project = createTempProject()
     project.write('src/App.tsx', 'export const App = () => <div>Original message</div>')
     const reportPath = await reportFor('src/App.tsx', project.read('src/App.tsx'))
-    await applyReport(reportPath, { basePath: project.root, stateDir: '.state' })
+    await applyReport(reportPath, {
+      experimentalReact: true,
+      basePath: project.root,
+      stateDir: '.state',
+    })
     project.write('src/App.tsx', `${project.read('src/App.tsx')}\n// user edit`)
 
     await expect(
@@ -291,7 +330,11 @@ describe('apply transactions', () => {
     const nextReportPath = project.write('next.json', JSON.stringify(nextReport))
 
     await expect(
-      applyReport(nextReportPath, { basePath: project.root, stateDir: '.state' }),
+      applyReport(nextReportPath, {
+        experimentalReact: true,
+        basePath: project.root,
+        stateDir: '.state',
+      }),
     ).rejects.toThrow(/recover|transaction|active/i)
 
     const result = await rollbackTransactions({ basePath: project.root, stateDir: '.state' })
@@ -306,7 +349,11 @@ describe('apply transactions', () => {
     project.write('src/A.tsx', 'export const A = () => <div>Parent backup message</div>')
     const firstReport = await scanForHardcodedStrings({ scanPaths: ['src'] }, project.root)
     const firstPath = project.write('first.json', JSON.stringify(firstReport))
-    await applyReport(firstPath, { basePath: project.root, stateDir: '.state' })
+    await applyReport(firstPath, {
+      experimentalReact: true,
+      basePath: project.root,
+      stateDir: '.state',
+    })
 
     const latest = JSON.parse(readFileSync(join(project.root, '.state/latest.json'), 'utf8')) as {
       transactionId: string
@@ -330,7 +377,11 @@ describe('apply transactions', () => {
     const secondReport = await scanForHardcodedStrings({ scanPaths: ['src'] }, project.root)
     const secondPath = project.write('second.json', JSON.stringify(secondReport))
     await expect(
-      applyReport(secondPath, { basePath: project.root, stateDir: '.state' }),
+      applyReport(secondPath, {
+        experimentalReact: true,
+        basePath: project.root,
+        stateDir: '.state',
+      }),
     ).rejects.toThrow(/backup|transaction/i)
     expect(project.read('src/B.tsx')).toContain('Child backup message')
   })
@@ -342,7 +393,11 @@ describe('apply transactions', () => {
     const report = await scanForHardcodedStrings({ scanPaths: ['src'] }, project.root)
     const reportPath = project.write('multi.json', JSON.stringify(report))
 
-    await applyReport(reportPath, { basePath: project.root, stateDir: '.state' })
+    await applyReport(reportPath, {
+      experimentalReact: true,
+      basePath: project.root,
+      stateDir: '.state',
+    })
     await rollbackTransactions({ basePath: project.root, stateDir: '.state' })
     const result = await cleanTransactions({ basePath: project.root, stateDir: '.state' })
 
@@ -360,7 +415,11 @@ describe('apply transactions', () => {
     )
     chmodSync(sourcePath, 0o640)
     const reportPath = await reportFor('src/App.tsx', project.read('src/App.tsx'))
-    await applyReport(reportPath, { basePath: project.root, stateDir: '.state' })
+    await applyReport(reportPath, {
+      experimentalReact: true,
+      basePath: project.root,
+      stateDir: '.state',
+    })
     expect(statSync(sourcePath).mode & 0o777).toBe(0o640)
     await rollbackTransactions({ basePath: project.root, stateDir: '.state' })
     expect(statSync(sourcePath).mode & 0o777).toBe(0o640)
@@ -370,7 +429,11 @@ describe('apply transactions', () => {
     project = createTempProject()
     project.write('src/App.tsx', 'export const App = () => <div>Original message</div>')
     const reportPath = await reportFor('src/App.tsx', project.read('src/App.tsx'))
-    await applyReport(reportPath, { basePath: project.root, stateDir: '.state' })
+    await applyReport(reportPath, {
+      experimentalReact: true,
+      basePath: project.root,
+      stateDir: '.state',
+    })
 
     await expect(cleanTransactions({ basePath: project.root, stateDir: '.state' })).rejects.toThrow(
       /rollback|active/i,

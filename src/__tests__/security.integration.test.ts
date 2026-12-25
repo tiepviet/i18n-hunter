@@ -60,7 +60,7 @@ describe('security integration', () => {
     const reportPath = temp.write('report.json', JSON.stringify(report))
 
     await expect(
-      applyReport(reportPath, { basePath: temp.root, stateDir: '.state' }),
+      applyReport(reportPath, { experimentalReact: true, basePath: temp.root, stateDir: '.state' }),
     ).rejects.toThrow(/symlink|managed state|transactions/i)
     expect(existsSync(join(outside.root, 'transactions'))).toBe(false)
   })
@@ -104,7 +104,7 @@ describe('security integration', () => {
     const reportPath = temp.write('report.json', JSON.stringify(forged))
 
     await expect(
-      applyReport(reportPath, { basePath: temp.root, stateDir: '.state' }),
+      applyReport(reportPath, { experimentalReact: true, basePath: temp.root, stateDir: '.state' }),
     ).rejects.toThrow(/not an apply target/i)
   })
 

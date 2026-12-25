@@ -46,8 +46,7 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
   if (!isRecord(existing)) {
     throw new HunterError('E_JSON_INVALID', 'Locale catalog must be a JSON object', path)
   }
-  const flat = new Map<string, unknown>()
-  flatten(existing, '', flat)
+  const flatStyle = isFlatCatalog(existing)
 
   const unsupported = parsed.diagnostics.filter(
     (diagnostic) =>
@@ -76,24 +75,23 @@ export function generateCatalog(report: ExtractionReport, options: CatalogOption
     )
       continue
     const key = finding.suggestedKey
-    if (flat.has(key)) {
+    const parts = key.split('.')
+    const current = lookup(existing, parts)
+    if (current !== undefined && !isRecord(current)) {
       preserved += 1
       continue
     }
-    if (hasNonObjectPrefix(flat, key)) {
+    // Empty string is a deliberate placeholder: translations are never inferred.
+    if (current !== undefined || !insert(existing, flatStyle ? [key] : parts, '')) {
       collisions.push(key)
       continue
     }
-    // Empty string is a deliberate placeholder: translations are never inferred.
-    flat.set(key, '')
     added += 1
   }
 
-  const merged: Record<string, unknown> = {}
-  for (const [key, value] of flat) assign(merged, key, value)
-  atomicWriteFile(path, `${JSON.stringify(merged, null, 2)}\n`, 0o644)
+  atomicWriteFile(path, `${JSON.stringify(existing, null, 2)}\n`, 0o644)
 
-  return { path, added, preserved, collisions, total: flat.size }
+  return { path, added, preserved, collisions, total: countLeaves(existing) }
 }
 
 export function generateCatalogFromFile(
@@ -115,29 +113,53 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function flatten(value: Record<string, unknown>, prefix: string, out: Map<string, unknown>): void {
-  for (const [key, child] of Object.entries(value)) {
-    const path = prefix ? `${prefix}.${key}` : key
-    if (isRecord(child)) flatten(child, path, out)
-    else out.set(path, child)
-  }
+/** `{"home.title": "…"}` catalogs keep dotted keys instead of nesting. */
+function isFlatCatalog(catalog: Record<string, unknown>): boolean {
+  const entries = Object.entries(catalog)
+  return (
+    entries.some(([key]) => key.includes('.')) && entries.every(([, value]) => !isRecord(value))
+  )
 }
 
-function hasNonObjectPrefix(flat: Map<string, unknown>, key: string): boolean {
-  const parts = key.split('.')
-  for (let index = 1; index < parts.length; index += 1) {
-    if (flat.has(parts.slice(0, index).join('.'))) return true
+/** Find a key whether the catalog nests it, keeps it dotted, or mixes both. */
+function lookup(node: Record<string, unknown>, parts: string[]): unknown {
+  for (let length = parts.length; length > 0; length -= 1) {
+    const name = parts.slice(0, length).join('.')
+    if (!Object.hasOwn(node, name)) continue
+    const child = node[name]
+    if (length === parts.length) return child
+    const found = isRecord(child) ? lookup(child, parts.slice(length)) : undefined
+    if (found !== undefined) return found
   }
-  return false
+  return undefined
 }
 
-function assign(target: Record<string, unknown>, key: string, value: unknown): void {
-  const parts = key.split('.')
+/** Add a leaf without replacing anything; false when a parent is already a value. */
+function insert(target: Record<string, unknown>, parts: string[], value: string): boolean {
   let current = target
-  for (let index = 0; index < parts.length - 1; index += 1) {
-    const part = parts[index]!
-    if (!isRecord(current[part])) current[part] = {}
-    current = current[part] as Record<string, unknown>
+  for (const part of parts.slice(0, -1)) {
+    if (!Object.hasOwn(current, part)) define(current, part, {})
+    const child = current[part]
+    if (!isRecord(child)) return false
+    current = child
   }
-  current[parts.at(-1)!] = value
+  define(current, parts.at(-1)!, value)
+  return true
+}
+
+/** Plain assignment to `__proto__` would modify the prototype instead of the catalog. */
+function define(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  })
+}
+
+function countLeaves(node: Record<string, unknown>): number {
+  return Object.values(node).reduce<number>(
+    (total, child) => total + (isRecord(child) ? countLeaves(child) : 1),
+    0,
+  )
 }

@@ -145,14 +145,10 @@ function replacementForFinding(
     case 'vue-template-text':
       return `{{ $t('${key}') }}`
     case 'vue-template-attribute': {
-      // Interpolation and directive-inner ranges are bare string literals
-      // (`{{ 'a' }}`, `v-text="'a'"`): always replace with a bare `$t`.
-      // Only whole-attribute ranges (`placeholder="a"`) rewrite the attribute.
-      // Branch on context first: `raw.includes('=')` misfires for values like 'a=b'.
-      if (finding.context === 'interpolation:string' || finding.context === 'directive:v-text')
-        return `$t('${key}')`
-      const raw = content.slice(finding.range.start, finding.range.end)
-      if (!raw.includes('=')) return `$t('${key}')`
+      // Interpolation and bound-expression ranges cover a bare string literal.
+      // Its own quote style is the one the surrounding attribute allows.
+      const quote = content[finding.range.start]
+      if (quote === '"' || quote === "'") return `$t(${quote}${key}${quote})`
       const parts = finding.context.split(':')
       if (parts.length !== 2) {
         throw new HunterError('E_REPORT_SCHEMA', 'Invalid Vue attribute context', finding.filePath)
