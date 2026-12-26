@@ -57,7 +57,7 @@ Reports, manifests, source paths, and translation keys are untrusted input even 
 - CI tests supported Node versions, builds the example app on Linux, and runs a Windows CLI smoke (scan/apply/sync/rollback/clean). The full cross-OS test matrix is no longer a gate.
 - Packed artifacts are installed into a clean environment without the Vue peers on every CI run.
 - Actions are pinned to commit SHAs.
-- npm publication is manual: run `npm run verify && npm publish --provenance --access public` after CI is green. There is no automatic release workflow.
+- npm publication is manual: run `npm publish` after CI is green; it runs `npm run verify` first. There is no automatic release workflow, so packages have no provenance attestation, which npm can only create in CI.
 - Dependency audit is a release gate.
 - The CLI version falls back to a hardcoded `FALLBACK_VERSION` when the build-time define is unavailable (e.g. vitest/tsx); `version-sync.test.ts` keeps it in sync with `package.json`.
 
