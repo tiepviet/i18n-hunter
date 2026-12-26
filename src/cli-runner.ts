@@ -1,4 +1,5 @@
-import { relative, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { applyReport, cleanTransactions, rollbackTransactions } from './applier.js'
 import { generateCatalog, generateCatalogFromFile, resolveKeyConflicts } from './catalog.js'
 import { loadScannerConfigFile } from './config.js'
@@ -9,9 +10,10 @@ import { sourceMessage } from './messages.js'
 import { assertPathHasNoSymlinks, canonicalizeRoot, resolveContainedPath } from './path-policy.js'
 import { exportReport, generateSummary } from './report-formatter.js'
 import { reviewReportFile } from './review.js'
+import { readJsonBounded } from './safe-json.js'
 import { scanForHardcodedStrings } from './scanner.js'
 import { syncReportMd } from './sync-report.js'
-import type { ExtractionReport } from './types.js'
+import type { Diagnostic, ExtractionReport } from './types.js'
 import { packageVersion } from './version.js'
 
 export interface CliIo {
@@ -117,6 +119,30 @@ function formatCliError(error: unknown): string {
   return `[i18n-hunter] ${safeMessage(error)}\n`
 }
 
+function formatDiagnostic(diagnostic: Diagnostic): string {
+  const position = [diagnostic.filePath, diagnostic.lineNumber, diagnostic.columnNumber]
+  const location = diagnostic.filePath
+    ? ` ${position.filter((part) => part !== undefined).join(':')}`
+    : ''
+  return `[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}${location}: ${diagnostic.message}\n`
+}
+
+/** The generated code calls `vue-i18n`, so an app on another library would break. */
+function warnMissingVueI18n(basePath: string, io: CliIo): void {
+  const manifest = join(basePath, 'package.json')
+  if (!existsSync(manifest)) return
+  let text: string
+  try {
+    text = JSON.stringify(readJsonBounded(manifest))
+  } catch {
+    return // An unreadable manifest says nothing about the installed libraries.
+  }
+  if (/"(?:vue-i18n|@nuxtjs\/i18n)":/u.test(text)) return
+  io.stderr(
+    '[WARNING] vue-i18n is not listed in package.json. The generated code needs vue-i18n (or @nuxtjs/i18n) and does not work with other i18n libraries.\n',
+  )
+}
+
 export async function runCli(argv: string[], io: CliIo): Promise<number> {
   let args: ParsedCliArgs
   try {
@@ -211,14 +237,7 @@ async function runScan(args: Extract<ParsedCliArgs, { kind: 'scan' }>, io: CliIo
     `${generateSummary(report)}\nThroughput: ${throughput.toFixed(1)} files/s in ${elapsedMs} ms; skipped ${skipped} file(s).\n\nReports created:\n`,
   )
   for (const path of created) io.stdout(`  ${path}\n`)
-  for (const diagnostic of report.diagnostics) {
-    const location = diagnostic.filePath
-      ? ` ${diagnostic.filePath}${diagnostic.lineNumber ? `:${diagnostic.lineNumber}` : ''}${diagnostic.columnNumber !== undefined ? `:${diagnostic.columnNumber}` : ''}`
-      : ''
-    io.stderr(
-      `[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}${location}: ${diagnostic.message}\n`,
-    )
-  }
+  for (const diagnostic of report.diagnostics) io.stderr(formatDiagnostic(diagnostic))
 
   if (args.failOn === 'never') return 0
   if (args.failOn === 'warning' && report.diagnostics.some((item) => item.severity !== 'info'))
@@ -242,9 +261,8 @@ async function runApply(
   })
   io.stdout(`${args.dryRun ? 'Dry run: ' : 'Applied: '}${result.modifiedFiles.length} file(s)\n`)
   for (const diff of result.diffs) io.stdout(`${diff}\n`)
-  for (const diagnostic of result.diagnostics) {
-    io.stderr(`[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}: ${diagnostic.message}\n`)
-  }
+  for (const diagnostic of result.diagnostics) io.stderr(formatDiagnostic(diagnostic))
+  warnMissingVueI18n(resolve(cwd, args.base), io)
   if (result.skipped.length > 0) io.stdout(`Skipped file(s): ${result.skipped.join(', ')}\n`)
   if (result.transactionId) io.stdout(`Transaction: ${result.transactionId}\n`)
   return 0
@@ -349,9 +367,9 @@ async function runMigrate(
     for (const collision of catalog.collisions)
       io.stderr(`[WARNING] E_CATALOG_COLLISION: ${collision}\n`)
   }
-  for (const diagnostic of [...report.diagnostics, ...apply.diagnostics]) {
-    io.stderr(`[${diagnostic.severity.toUpperCase()}] ${diagnostic.code}: ${diagnostic.message}\n`)
-  }
+  for (const diagnostic of [...report.diagnostics, ...apply.diagnostics])
+    io.stderr(formatDiagnostic(diagnostic))
+  warnMissingVueI18n(basePath, io)
   io.stderr('[INFO] Only .vue files are migrated; run scan to list strings in .ts and .js files.\n')
   if (apply.transactionId) io.stdout(`Transaction: ${apply.transactionId}\n`)
   const blocking = report.diagnostics.filter(

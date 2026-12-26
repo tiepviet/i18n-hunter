@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 - Unreleased
+
+### Added
+
+- `migrate` and `apply` warn when `package.json` lists neither `vue-i18n` nor `@nuxtjs/i18n`, because the generated code does not work with other i18n libraries.
+
+### Changed
+
+- `migrate` and `apply` show the file and line of each diagnostic, as `scan` does.
+
 ## 0.3.0 - 2026-12-26
 
 ### Added
