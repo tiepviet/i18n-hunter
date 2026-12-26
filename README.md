@@ -25,7 +25,7 @@ The source text goes into `locales/en.json`, ready for translators.
 
 ## Quick start
 
-Set up [`vue-i18n`](https://vue-i18n.intlify.dev/) (or `@nuxtjs/i18n`) in your app first, and commit your work. Other libraries, such as `i18next-vue`, are not supported. Then:
+Set up [`vue-i18n`](https://vue-i18n.intlify.dev/) (or `@nuxtjs/i18n`) in your app first, and commit your work. Other libraries, such as `i18next-vue`, are not supported; `migrate` and `apply` warn when `package.json` does not list `vue-i18n` or `@nuxtjs/i18n`. Then:
 
 ```bash
 npm install --save-dev i18n-hunter @vue/compiler-sfc @vue/compiler-dom

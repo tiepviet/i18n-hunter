@@ -219,4 +219,31 @@ const title = \`Hello \${name} {ok}\`
     expect(await runCli(['migrate'], io(root).io)).toBe(0)
     expect(readFileSync(join(root.root, 'src/App.vue'), 'utf8')).toMatch(/\.u_[0-9a-f]{20}/u)
   })
+
+  it.each([
+    ['another library', { dependencies: { 'i18next-vue': '5.0.0' } }, true],
+    ['vue-i18n', { dependencies: { 'vue-i18n': '11.0.0' } }, false],
+    ['the Nuxt module', { devDependencies: { '@nuxtjs/i18n': '10.0.0' } }, false],
+  ])('warns on migrate and apply unless the project uses vue-i18n: %s', async (_, pkg, warns) => {
+    const root = temp()
+    root.write('src/App.vue', mixedApp)
+    root.write('package.json', JSON.stringify(pkg))
+    const context = io(root)
+    expect(await runCli(['migrate', '--dry-run'], context.io)).toBe(0)
+    expect(context.err().includes('vue-i18n is not listed')).toBe(warns)
+    const apply = io(root)
+    const report = join(root.root, 'i18n-reports/migrate-report.json')
+    expect(await runCli(['apply', '--report', report, '--dry-run'], apply.io)).toBe(0)
+    expect(apply.err().includes('vue-i18n is not listed')).toBe(warns)
+  })
+
+  it('shows where migrate left text untouched', async () => {
+    const root = temp()
+    root.write('src/App.vue', mixedApp)
+    root.write('src/Legacy.vue', legacy)
+    const context = io(root)
+    expect(await runCli(['migrate'], context.io)).toBe(0)
+    expect(context.err()).toMatch(/E_\w+ src\/Legacy\.vue:\d+/u)
+    expect(context.err()).not.toContain('vue-i18n is not listed')
+  })
 })
